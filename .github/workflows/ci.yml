@@ -32,7 +32,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Check gofmt
-        run: test -z "$(gofmt -l cmd internal migrations)"
+        run: test -z "$(gofmt -l api cmd internal migrations vercelapi)"
       - name: Go vet
         run: go vet ./...
       - name: Run Go tests including PostgreSQL integration
@@ -52,11 +52,11 @@ jobs:
       - name: Install pytest
         run: python3 -m pip install pytest
       - name: Install frontend dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci
       - name: Build Vite website
         run: npm run build
-      - name: Verify Vite output
-        run: test -s dist/index.html && test -s dist/admin/index.html && test -d dist/assets
+      - name: Verify Vite production output
+        run: python3 scripts/verify_dist.py
       - name: JavaScript syntax checks
         run: |
           node --check web/app.js

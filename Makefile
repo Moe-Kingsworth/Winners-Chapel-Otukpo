@@ -13,12 +13,17 @@ test:
 	node --check web/app.js
 	node --check admin/admin.js
 
+build:
+	npm ci
+	npm run build
+	python3 scripts/verify_dist.py
+
 vet:
 	go vet ./...
 
 fmt:
-	gofmt -w cmd internal migrations
+	gofmt -w api cmd internal migrations vercelapi
 
 check:
-	test -z "$$(gofmt -l cmd internal migrations)" || (gofmt -l cmd internal migrations; exit 1)
+	test -z "$$(gofmt -l api cmd internal migrations vercelapi)" || (gofmt -l api cmd internal migrations vercelapi; exit 1)
 	go vet ./...
