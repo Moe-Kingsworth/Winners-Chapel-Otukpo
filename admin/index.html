@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Living Faith Church Otukpo · Administration</title>
+<link rel="icon" type="image/png" href="/assets/images/branding/church-logo.png">
+<link rel="stylesheet" href="/admin/admin.css">
+</head>
+<body>
+<a class="skip-link" href="#mainContent">Skip to content</a>
+
+<section class="login-view" id="loginView" hidden>
+  <div class="login-card">
+    <div class="admin-brand">
+      <img src="/assets/images/branding/church-logo.png" alt="" class="brand-logo">
+      <div>
+        <span class="eyebrow">Living Faith Church Otukpo</span>
+        <h1>Website Administration</h1>
+      </div>
+    </div>
+    <p class="muted">Sign in with an authorised church administrator account.</p>
+    <form id="loginForm" novalidate>
+      <label>Email address<input id="loginEmail" name="email" type="email" autocomplete="username" required></label>
+      <label>Password<input id="loginPassword" name="password" type="password" autocomplete="current-password" required minlength="10"></label>
+      <p class="form-error" id="loginStatus" role="alert" hidden></p>
+      <button class="btn primary" type="submit" id="loginSubmit">Sign in</button>
+    </form>
+  </div>
+</section>
+
+<div class="admin-shell" id="adminShell" hidden>
+  <aside class="sidebar" id="sidebar" aria-label="Administration navigation">
+    <div class="sidebar-brand">
+      <img src="/assets/images/branding/church-logo.png" alt="" class="brand-logo small">
+      <div><strong>Living Faith</strong><small>Otukpo Admin</small></div>
+    </div>
+    <nav id="adminNav" class="admin-nav"></nav>
+    <div class="sidebar-foot">
+      <div class="who" id="whoAmI"></div>
+      <button class="btn ghost small" id="logoutButton" type="button">Sign out</button>
+    </div>
+  </aside>
+  <div class="content-wrap">
+    <header class="topbar">
+      <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation">☰</button>
+      <div>
+        <span class="eyebrow" id="viewEyebrow">Administration</span>
+        <h1 id="viewTitle">Dashboard</h1>
+      </div>
+      <button class="btn ghost small" id="refreshButton" type="button">Refresh</button>
+    </header>
+    <div class="status-banner" id="statusBanner" role="status" aria-live="polite" hidden></div>
+    <main id="mainContent" class="main-content" tabindex="-1"></main>
+  </div>
+</div>
+
+<script src="/admin/admin.js" defer></script>
+</body>
+</html>
