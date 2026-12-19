@@ -51,6 +51,12 @@ jobs:
           python-version: '3.12'
       - name: Install pytest
         run: python3 -m pip install pytest
+      - name: Install frontend dependencies
+        run: npm install --no-audit --no-fund
+      - name: Build Vite website
+        run: npm run build
+      - name: Verify Vite output
+        run: test -s dist/index.html && test -s dist/admin/index.html && test -d dist/assets
       - name: JavaScript syntax checks
         run: |
           node --check web/app.js
