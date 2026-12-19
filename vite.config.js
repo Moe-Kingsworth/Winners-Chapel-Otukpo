@@ -4,7 +4,7 @@ import { defineConfig } from 'vite';
 
 const projectRoot = import.meta.dirname;
 const webRoot = resolve(projectRoot, 'web');
-const outputRoot = resolve(projectRoot, 'internal/webassets/dist');
+const outputRoot = resolve(projectRoot, 'dist');
 
 export default defineConfig({
   root: webRoot,
