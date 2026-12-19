@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+
+jobs:
+  go-tests:
+    name: Go tests with PostgreSQL
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: church_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d church_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/church_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Check gofmt
+        run: test -z "$(gofmt -l cmd internal migrations)"
+      - name: Go vet
+        run: go vet ./...
+      - name: Run Go tests including PostgreSQL integration
+        run: go test -p 1 ./...
+
+  frontend-and-python:
+    name: Frontend checks and Python utilities
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pytest
+        run: python3 -m pip install pytest
+      - name: JavaScript syntax checks
+        run: |
+          node --check web/app.js
+          node --check admin/admin.js
+      - name: Static website validation
+        run: python3 scripts/validate_site.py
+      - name: Python utility tests
+        run: python3 -m pytest -q tests/python
