@@ -7,6 +7,9 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 	t.Setenv("PORT", "9090")
 	t.Setenv("SESSION_SECURE", "true")
 	t.Setenv("MAX_UPLOAD_MB", "5")
+	t.Setenv("SUPABASE_URL", "https://project.supabase.co")
+	t.Setenv("SUPABASE_SERVICE_ROLE_KEY", "server-only-key")
+	t.Setenv("SUPABASE_STORAGE_BUCKET", "church-media")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -16,6 +19,9 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 	}
 	if !cfg.SessionSecure || cfg.MaxUploadBytes != 5*1024*1024 {
 		t.Fatalf("unexpected overrides: %+v", cfg)
+	}
+	if cfg.SupabaseURL != "https://project.supabase.co" || cfg.SupabaseServiceRoleKey != "server-only-key" || cfg.SupabaseStorageBucket != "church-media" {
+		t.Fatalf("unexpected Supabase config: %+v", cfg)
 	}
 }
 

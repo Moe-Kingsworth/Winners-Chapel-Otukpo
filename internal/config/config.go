@@ -11,16 +11,19 @@ import (
 
 // Config contains all runtime settings for the church website server.
 type Config struct {
-	Addr              string
-	DatabaseURL       string
-	AppEnv            string
-	WebDir            string
-	AdminDir          string
-	UploadDir         string
-	SessionSecure     bool
-	SessionTTL        time.Duration
-	MaxUploadBytes    int64
-	ReadHeaderTimeout time.Duration
+	Addr                   string
+	DatabaseURL            string
+	AppEnv                 string
+	WebDir                 string
+	AdminDir               string
+	UploadDir              string
+	SupabaseURL            string
+	SupabaseServiceRoleKey string
+	SupabaseStorageBucket  string
+	SessionSecure          bool
+	SessionTTL             time.Duration
+	MaxUploadBytes         int64
+	ReadHeaderTimeout      time.Duration
 }
 
 // Load reads configuration from environment variables. Only DATABASE_URL is
@@ -37,16 +40,19 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg := Config{
-		Addr:              addr,
-		DatabaseURL:       os.Getenv("DATABASE_URL"),
-		AppEnv:            envOr("APP_ENV", "development"),
-		WebDir:            envOr("WEB_DIR", "web"),
-		AdminDir:          envOr("ADMIN_DIR", "admin"),
-		UploadDir:         envOr("UPLOAD_DIR", "data/uploads"),
-		SessionSecure:     envBool("SESSION_SECURE", false),
-		SessionTTL:        time.Duration(ttlHours) * time.Hour,
-		MaxUploadBytes:    maxMB * 1024 * 1024,
-		ReadHeaderTimeout: 10 * time.Second,
+		Addr:                   addr,
+		DatabaseURL:            os.Getenv("DATABASE_URL"),
+		AppEnv:                 envOr("APP_ENV", "development"),
+		WebDir:                 envOr("WEB_DIR", "web"),
+		AdminDir:               envOr("ADMIN_DIR", "admin"),
+		UploadDir:              envOr("UPLOAD_DIR", "data/uploads"),
+		SupabaseURL:            envOr("SUPABASE_URL", ""),
+		SupabaseServiceRoleKey: os.Getenv("SUPABASE_SERVICE_ROLE_KEY"),
+		SupabaseStorageBucket:  envOr("SUPABASE_STORAGE_BUCKET", "church-media"),
+		SessionSecure:          envBool("SESSION_SECURE", false),
+		SessionTTL:             time.Duration(ttlHours) * time.Hour,
+		MaxUploadBytes:         maxMB * 1024 * 1024,
+		ReadHeaderTimeout:      10 * time.Second,
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")

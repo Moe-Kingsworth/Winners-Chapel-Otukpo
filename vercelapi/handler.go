@@ -18,10 +18,10 @@ import (
 )
 
 var (
-	initOnce sync.Once
+	initOnce   sync.Once
 	apiHandler http.Handler
-	initErr error
-	apiDB *sql.DB
+	initErr    error
+	apiDB      *sql.DB
 )
 
 // Handler adapts the existing application HTTP router to Vercel's Go runtime.
@@ -34,17 +34,26 @@ func Handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	route := strings.Trim(strings.TrimSpace(r.URL.Query().Get("__path")), "/")
-	if route == "" {
+	request, ok := rewriteRequest(r)
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
 
+	apiHandler.ServeHTTP(w, request)
+}
+
+// rewriteRequest converts a Vercel rewrite query (__path=...) into the path
+// expected by the existing Go router while preserving other query parameters.
+func rewriteRequest(r *http.Request) (*http.Request, bool) {
+	route := strings.Trim(strings.TrimSpace(r.URL.Query().Get("__path")), "/")
+	if route == "" {
+		return nil, false
+	}
 	targetPath := "/api/" + route
 	if strings.HasPrefix(route, "media/") {
 		targetPath = "/" + route
 	}
-
 	request := r.Clone(r.Context())
 	requestURL := *r.URL
 	requestURL.Path = targetPath
@@ -53,8 +62,7 @@ func Handler(w http.ResponseWriter, r *http.Request) {
 	query.Del("__path")
 	requestURL.RawQuery = query.Encode()
 	request.URL = &requestURL
-
-	apiHandler.ServeHTTP(w, request)
+	return request, true
 }
 
 func initialize() {

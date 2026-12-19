@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -47,11 +48,10 @@ func Save(uploadDir string, r io.Reader, maxBytes int64) (SavedFile, error) {
 	if err := os.MkdirAll(uploadDir, 0o750); err != nil {
 		return SavedFile{}, fmt.Errorf("create upload directory: %w", err)
 	}
-	random := make([]byte, 16)
-	if _, err := rand.Read(random); err != nil {
-		return SavedFile{}, fmt.Errorf("generate filename: %w", err)
+	filename, err := newRandomFilename(ext)
+	if err != nil {
+		return SavedFile{}, err
 	}
-	filename := hex.EncodeToString(random) + ext
 	finalPath := filepath.Join(uploadDir, filename)
 	tempPath := finalPath + ".tmp"
 
@@ -124,4 +124,20 @@ func Remove(uploadDir, filename string) error {
 		return nil
 	}
 	return err
+}
+
+func newRandomFilename(ext string) (string, error) {
+	random := make([]byte, 16)
+	if _, err := rand.Read(random); err != nil {
+		return "", fmt.Errorf("generate filename: %w", err)
+	}
+	return hex.EncodeToString(random) + ext, nil
+}
+
+func marshalJSON(value any) ([]byte, error) {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, fmt.Errorf("marshal request body: %w", err)
+	}
+	return raw, nil
 }

@@ -153,7 +153,7 @@ Fields: `title`, `description`, `starts_at` (RFC3339), optional `ends_at` (RFC33
 ### Media
 
 - `GET /admin/media`
-- `POST /admin/media` — multipart form fields `file` and optional `alt_text`. JPEG, PNG and WebP only; size limit `MAX_UPLOAD_MB` (default 10 MB); random filename; served from `/media/{filename}`.
+- `POST /admin/media` — multipart form fields `file` and optional `alt_text`. JPEG, PNG and WebP only; size limit `MAX_UPLOAD_MB` (default 10 MB); random filename; stored in Supabase Storage when configured (local disk in development) and served through `/media/{filename}` so the bucket can remain private.
 - `PATCH /admin/media/{id}` — body `{"alt_text":"..."}`.
 - `DELETE /admin/media/{id}` — admin role only; removes the database record and stored file.
 

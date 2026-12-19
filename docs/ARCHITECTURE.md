@@ -9,6 +9,14 @@ The supplied HTML template is the authoritative visual specification. The implem
 3. **JavaScript:** `web/app.js` keeps the original interactions (theme toggle, countdown, weekly staircase timeline and curve drawing, WAT/local time toggle, hero slider and progress, marquee strip, service unit filter and drawer, prayer bulletin drawer and copy action, announcement presenter, hymn presenter with font size/fullscreen/swipe, routing, mobile dock, language menu). Hardcoded content arrays (`U`, `B`, `S`, `H`, `DAYS`) were removed and replaced by data from `GET /api/v1/site`.
 4. **Assets:** Official church images supplied by the church are stored under `web/assets/images/` and placed in the hero slides, The Mandate panel, join/gallery strip and other suitable slots. `object-fit: cover` preserves dimensions without stretching, and original overlays remain above/below as designed.
 
+## Vite, Vercel and Supabase integration
+
+- `web/index.html` loads `/app.js` as `type="module"` (deferred ES module, preserving the original startup timing) so Vite bundles it to a hashed `dist/assets/index-*.js`; Vite also hashes/emits the template CSS. `vite.config.js` copies the admin interface and raw `web/assets` (needed by admin URLs) into `dist/`.
+- `vercel.json` builds with `npm run build` from `dist`, exposes `/api/*` through the Go function `api/index.go`, and rewrites `/media/:filename` through the same function. `vercelapi/handler.go` maps Vercel's `__path` rewrite query back to the existing Go router without replacing the backend with Edge Functions.
+- `scripts/verify_dist.py` validates the generated build: all local script/stylesheet/image references resolve, the module JS and CSS bundles exist, required public images/admin files are present, hero/Programme markup is present and fallback/controls markers are in the bundle.
+- **Supabase Storage:** `internal/media.Storage` uses local disk for development/tests and Supabase Storage (server-side service-role REST calls) when `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are configured. `/media/{filename}` proxies object reads through the Go server so the bucket can remain private; no secret reaches frontend code. No Vercel Blob or other storage provider is used.
+- **Frontend failure resilience:** static UI initialisers run before the content fetch; if `/api/v1/site` fails, the hero/navigation/theme/countdown/forms still work, Programmes uses the original template schedule fallback, and other dynamic sections show a clear temporary-unavailable message. Successful API responses remain authoritative.
+
 ## Backend design
 
 - **Go standard library HTTP router** (`net/http.ServeMux` method + path patterns) avoids unnecessary framework dependencies.
