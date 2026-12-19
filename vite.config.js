@@ -3,29 +3,33 @@ import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 
 const projectRoot = import.meta.dirname;
+const webRoot = resolve(projectRoot, 'web');
+const outputRoot = resolve(projectRoot, 'dist');
 
 export default defineConfig({
-  root: projectRoot,
+  root: webRoot,
   publicDir: false,
   plugins: [
     {
-      name: 'copy-church-public-assets',
+      name: 'copy-admin-and-public-assets',
       closeBundle() {
-        const source = resolve(projectRoot, 'web/assets');
-        const destination = resolve(projectRoot, 'dist/assets');
-        mkdirSync(destination, { recursive: true });
-        cpSync(source, destination, { recursive: true });
+        const assetsSource = resolve(webRoot, 'assets');
+        const assetsDestination = resolve(outputRoot, 'assets');
+        mkdirSync(assetsDestination, { recursive: true });
+        cpSync(assetsSource, assetsDestination, { recursive: true });
+
+        cpSync(resolve(projectRoot, 'admin'), resolve(outputRoot, 'admin'), {
+          recursive: true,
+          filter: (source) => !source.endsWith('.map'),
+        });
       },
     },
   ],
   build: {
-    outDir: resolve(projectRoot, 'dist'),
+    outDir: outputRoot,
     emptyOutDir: true,
     rollupOptions: {
-      input: {
-        main: resolve(projectRoot, 'web/index.html'),
-        admin: resolve(projectRoot, 'admin/index.html'),
-      },
+      input: resolve(webRoot, 'index.html'),
     },
   },
   server: {
