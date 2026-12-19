@@ -1,0 +1,21 @@
+# Environment & local data
+.env
+.env.*
+!.env.example
+data/uploads/*
+!data/uploads/.gitkeep
+
+# Go
+/bin/
+*.test
+coverage.out
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
