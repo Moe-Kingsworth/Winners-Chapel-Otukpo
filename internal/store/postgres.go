@@ -167,12 +167,17 @@ func (s *Postgres) UpdateChurch(ctx context.Context, c models.ChurchSettings) er
 
 const programmeColumns = `id::text, day_of_week, to_char(start_time, 'HH24:MI'),
 	coalesce(to_char(end_time, 'HH24:MI'), ''), title, note, highlight,
-	display_order, is_published, created_at, updated_at`
+	display_order, is_published, archived_at, created_at, updated_at`
 
 func scanProgramme(scanner interface{ Scan(...any) error }) (models.Programme, error) {
 	var p models.Programme
+	var archivedAt sql.NullTime
 	err := scanner.Scan(&p.ID, &p.DayOfWeek, &p.StartTime, &p.EndTime, &p.Title,
-		&p.Note, &p.Highlight, &p.DisplayOrder, &p.IsPublished, &p.CreatedAt, &p.UpdatedAt)
+		&p.Note, &p.Highlight, &p.DisplayOrder, &p.IsPublished, &archivedAt, &p.CreatedAt, &p.UpdatedAt)
+	if err == nil && archivedAt.Valid {
+		t := archivedAt.Time
+		p.ArchivedAt = &t
+	}
 	return p, err
 }
 
@@ -180,7 +185,7 @@ func (s *Postgres) ListProgrammes(ctx context.Context, publishedOnly bool) ([]mo
 	rows, err := s.db.QueryContext(ctx, `
 		select `+programmeColumns+`
 		  from public.weekly_programmes
-		 where (not $1 or is_published)
+		 where (not $1 or (is_published and archived_at is null))
 		 order by day_of_week, start_time, display_order`, publishedOnly)
 	if err != nil {
 		return nil, err
@@ -207,6 +212,7 @@ func (s *Postgres) GetProgramme(ctx context.Context, id string) (models.Programm
 }
 
 func (s *Postgres) CreateProgramme(ctx context.Context, p *models.Programme) error {
+	var archivedAt sql.NullTime
 	err := s.db.QueryRowContext(ctx, `
 		insert into public.weekly_programmes
 			(day_of_week, start_time, end_time, title, note, highlight, display_order, is_published)
@@ -215,7 +221,11 @@ func (s *Postgres) CreateProgramme(ctx context.Context, p *models.Programme) err
 		p.DayOfWeek, p.StartTime, p.EndTime, p.Title, p.Note, p.Highlight,
 		p.DisplayOrder, p.IsPublished,
 	).Scan(&p.ID, &p.DayOfWeek, &p.StartTime, &p.EndTime, &p.Title, &p.Note,
-		&p.Highlight, &p.DisplayOrder, &p.IsPublished, &p.CreatedAt, &p.UpdatedAt)
+		&p.Highlight, &p.DisplayOrder, &p.IsPublished, &archivedAt, &p.CreatedAt, &p.UpdatedAt)
+	if archivedAt.Valid {
+		t := archivedAt.Time
+		p.ArchivedAt = &t
+	}
 	return mapErr(err)
 }
 
@@ -224,7 +234,8 @@ func (s *Postgres) UpdateProgramme(ctx context.Context, p *models.Programme) err
 		update public.weekly_programmes set
 			day_of_week = $2, start_time = $3::time,
 			end_time = nullif($4, '')::time, title = $5, note = $6,
-			highlight = $7, display_order = $8, is_published = $9
+			highlight = $7, display_order = $8, is_published = $9,
+			archived_at = case when $9 then null else archived_at end
 		where id = $1::uuid`,
 		p.ID, p.DayOfWeek, p.StartTime, p.EndTime, p.Title, p.Note,
 		p.Highlight, p.DisplayOrder, p.IsPublished,
@@ -251,16 +262,21 @@ func (s *Postgres) DeleteProgramme(ctx context.Context, id string) error {
 
 const unitColumns = `id::text, slug, name, category, icon, tagline, description,
 	responsibilities, leadership, members, meeting_info, membership_requirements,
-	how_to_join, contact_info, display_order, is_published, created_at, updated_at`
+	how_to_join, contact_info, display_order, is_published, archived_at, created_at, updated_at`
 
 func scanServiceUnit(scanner interface{ Scan(...any) error }) (models.ServiceUnit, error) {
 	var u models.ServiceUnit
 	var respRaw, leadRaw, membersRaw, reqRaw, joinRaw []byte
+	var archivedAt sql.NullTime
 	err := scanner.Scan(&u.ID, &u.Slug, &u.Name, &u.Category, &u.Icon, &u.Tagline,
 		&u.Description, &respRaw, &leadRaw, &membersRaw, &u.MeetingInfo, &reqRaw,
-		&joinRaw, &u.ContactInfo, &u.DisplayOrder, &u.IsPublished, &u.CreatedAt, &u.UpdatedAt)
+		&joinRaw, &u.ContactInfo, &u.DisplayOrder, &u.IsPublished, &archivedAt, &u.CreatedAt, &u.UpdatedAt)
 	if err != nil {
 		return u, err
+	}
+	if archivedAt.Valid {
+		t := archivedAt.Time
+		u.ArchivedAt = &t
 	}
 	if err := decodeJSON(respRaw, &u.Responsibilities); err != nil {
 		return u, err
@@ -299,7 +315,7 @@ func (s *Postgres) ListServiceUnits(ctx context.Context, publishedOnly bool) ([]
 	rows, err := s.db.QueryContext(ctx, `
 		select `+unitColumns+`
 		  from public.service_units
-		 where (not $1 or is_published)
+		 where (not $1 or (is_published and archived_at is null))
 		 order by display_order, name`, publishedOnly)
 	if err != nil {
 		return nil, err
@@ -346,6 +362,7 @@ func (s *Postgres) CreateServiceUnit(ctx context.Context, u *models.ServiceUnit)
 	if err != nil {
 		return err
 	}
+	var archivedAt sql.NullTime
 	err = s.db.QueryRowContext(ctx, `
 		insert into public.service_units
 			(slug, name, category, icon, tagline, description, responsibilities,
@@ -359,7 +376,11 @@ func (s *Postgres) CreateServiceUnit(ctx context.Context, u *models.ServiceUnit)
 		u.ContactInfo, u.DisplayOrder, u.IsPublished,
 	).Scan(&u.ID, &u.Slug, &u.Name, &u.Category, &u.Icon, &u.Tagline, &u.Description,
 		&resp, &lead, &members, &u.MeetingInfo, &req, &join, &u.ContactInfo,
-		&u.DisplayOrder, &u.IsPublished, &u.CreatedAt, &u.UpdatedAt)
+		&u.DisplayOrder, &u.IsPublished, &archivedAt, &u.CreatedAt, &u.UpdatedAt)
+	if archivedAt.Valid {
+		t := archivedAt.Time
+		u.ArchivedAt = &t
+	}
 	return mapErr(err)
 }
 
@@ -390,7 +411,8 @@ func (s *Postgres) UpdateServiceUnit(ctx context.Context, u *models.ServiceUnit)
 			description = $7, responsibilities = $8::jsonb, leadership = $9::jsonb,
 			members = $10::jsonb, meeting_info = $11,
 			membership_requirements = $12::jsonb, how_to_join = $13::jsonb,
-			contact_info = $14, display_order = $15, is_published = $16
+			contact_info = $14, display_order = $15, is_published = $16,
+			archived_at = case when $16 then null else archived_at end
 		where id = $1::uuid`,
 		u.ID, u.Slug, u.Name, u.Category, u.Icon, u.Tagline, u.Description,
 		string(resp), string(lead), string(members), u.MeetingInfo, string(req),

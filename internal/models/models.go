@@ -27,17 +27,18 @@ type ChurchSettings struct {
 }
 
 type Programme struct {
-	ID           string    `json:"id"`
-	DayOfWeek    int       `json:"day_of_week"`
-	StartTime    string    `json:"start_time"`
-	EndTime      string    `json:"end_time,omitempty"`
-	Title        string    `json:"title"`
-	Note         string    `json:"note,omitempty"`
-	Highlight    bool      `json:"highlight"`
-	DisplayOrder int       `json:"display_order"`
-	IsPublished  bool      `json:"is_published"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID           string     `json:"id"`
+	DayOfWeek    int        `json:"day_of_week"`
+	StartTime    string     `json:"start_time"`
+	EndTime      string     `json:"end_time,omitempty"`
+	Title        string     `json:"title"`
+	Note         string     `json:"note,omitempty"`
+	Highlight    bool       `json:"highlight"`
+	DisplayOrder int        `json:"display_order"`
+	IsPublished  bool       `json:"is_published"`
+	ArchivedAt   *time.Time `json:"archived_at,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
 type LeadershipEntry struct {
@@ -62,6 +63,7 @@ type ServiceUnit struct {
 	ContactInfo            string            `json:"contact_info"`
 	DisplayOrder           int               `json:"display_order"`
 	IsPublished            bool              `json:"is_published"`
+	ArchivedAt             *time.Time        `json:"archived_at,omitempty"`
 	CreatedAt              time.Time         `json:"created_at"`
 	UpdatedAt              time.Time         `json:"updated_at"`
 }
@@ -79,6 +81,7 @@ type Announcement struct {
 	IsPublished  bool       `json:"is_published"`
 	PublishedAt  *time.Time `json:"published_at,omitempty"`
 	DisplayOrder int        `json:"display_order"`
+	ArchivedAt   *time.Time `json:"archived_at,omitempty"`
 	CreatedAt    time.Time  `json:"created_at"`
 	UpdatedAt    time.Time  `json:"updated_at"`
 }
@@ -92,6 +95,7 @@ type PrayerBulletin struct {
 	IsPublished bool        `json:"is_published"`
 	PublishedAt *time.Time  `json:"published_at,omitempty"`
 	Days        []PrayerDay `json:"days"`
+	ArchivedAt  *time.Time  `json:"archived_at,omitempty"`
 	CreatedAt   time.Time   `json:"created_at"`
 	UpdatedAt   time.Time   `json:"updated_at"`
 }
@@ -114,17 +118,18 @@ type PrayerPoint struct {
 }
 
 type Hymn struct {
-	ID           string    `json:"id"`
-	Number       int       `json:"number"`
-	Title        string    `json:"title"`
-	Author       string    `json:"author"`
-	GroupLabel   string    `json:"group_label"`
-	Verses       []string  `json:"verses"`
-	Refrain      string    `json:"refrain"`
-	IsPublished  bool      `json:"is_published"`
-	DisplayOrder int       `json:"display_order"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID           string     `json:"id"`
+	Number       int        `json:"number"`
+	Title        string     `json:"title"`
+	Author       string     `json:"author"`
+	GroupLabel   string     `json:"group_label"`
+	Verses       []string   `json:"verses"`
+	Refrain      string     `json:"refrain"`
+	IsPublished  bool       `json:"is_published"`
+	DisplayOrder int        `json:"display_order"`
+	ArchivedAt   *time.Time `json:"archived_at,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
 type Event struct {
@@ -136,6 +141,7 @@ type Event struct {
 	Location    string     `json:"location"`
 	ImageURL    string     `json:"image_url"`
 	IsPublished bool       `json:"is_published"`
+	ArchivedAt  *time.Time `json:"archived_at,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 }
@@ -175,6 +181,39 @@ type AdminUser struct {
 	IsActive  bool      `json:"is_active"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type ImportDocument struct {
+	ID           string    `json:"id"`
+	Kind         string    `json:"kind"`
+	Filename     string    `json:"filename"`
+	OriginalName string    `json:"original_name"`
+	MimeType     string    `json:"mime_type"`
+	SizeBytes    int64     `json:"size_bytes"`
+	SHA256       string    `json:"sha256"`
+	StoragePath  string    `json:"-"`
+	UploadedBy   *string   `json:"uploaded_by,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+type ContentCounts struct {
+	Total     int `json:"total"`
+	Published int `json:"published"`
+	Draft     int `json:"draft"`
+	Archived  int `json:"archived"`
+}
+
+type AdminDashboard struct {
+	Programmes       ContentCounts `json:"programmes"`
+	ServiceUnits     ContentCounts `json:"service_units"`
+	Announcements    ContentCounts `json:"announcements"`
+	PrayerBulletins  ContentCounts `json:"prayer_bulletins"`
+	Hymns            ContentCounts `json:"hymns"`
+	Events           ContentCounts `json:"events"`
+	SubmissionsNew   int           `json:"submissions_new"`
+	SubmissionsTotal int           `json:"submissions_total"`
+	MediaAssets      int           `json:"media_assets"`
+	ImportDocuments  int           `json:"import_documents"`
 }
 
 // SiteData is the aggregate public payload used by the website frontend.

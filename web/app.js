@@ -84,6 +84,24 @@
   let programmeActive = 0;
   let programmeCards = [];
 
+  // Fallback weekly programme from the supplied template. Used only when the
+  // public API is unavailable or returns no published programme items, so the
+  // Programme section is never left empty on a slow/failing deployment.
+  const FALLBACK_PROGRAMMES = [
+    { day_of_week: 0, start_time: '07:00', title: 'First Service' },
+    { day_of_week: 0, start_time: '09:00', title: 'Second Service' },
+    { day_of_week: 1, start_time: '06:00', title: 'Covenant Hour of Prayers' },
+    { day_of_week: 2, start_time: '06:00', title: 'Covenant Hour of Prayers' },
+    { day_of_week: 3, start_time: '06:00', title: 'Covenant Hour of Prayers' },
+    { day_of_week: 3, start_time: '17:00', title: 'Midweek Communion Service' },
+    { day_of_week: 4, start_time: '06:00', title: 'Covenant Hour of Prayers' },
+    { day_of_week: 4, start_time: '17:00', title: 'Week of Spiritual Emphasis*' },
+    { day_of_week: 5, start_time: '06:00', title: 'Covenant Hour of Prayers' },
+    { day_of_week: 5, start_time: '17:00', title: 'Week of Spiritual Emphasis*' },
+    { day_of_week: 6, start_time: '06:00', title: 'Covenant Hour of Prayers' },
+    { day_of_week: 6, start_time: '17:00', title: 'Winners’ Satellite Fellowship', highlight: true },
+  ];
+
   // ---- church information / footer / static links -------------------------
   function renderChurchInfo(c) {
     church = c || {};
@@ -185,6 +203,10 @@
     const track = $('track');
     const curve = $('curve');
     if (!track || !curve) return;
+    // Remove any previously rendered cards so refreshes do not duplicate the timeline.
+    Array.from(track.querySelectorAll('.day')).forEach(function (node) { node.remove(); });
+    programmeCards = [];
+    curve.innerHTML = '';
     let active = 0;
     let cards = programmeCards;
     let path1;
@@ -417,13 +439,21 @@
   // ---- service units -----------------------------------------------------
   const UNIT_CATEGORIES = { welcome: 'Welcome', order: 'Order & safety', teach: 'Teaching', worship: 'Worship & ministration', tech: 'Technical & resources' };
 
-  function initUnits(units) {
+  function initUnits(units, unavailable = false) {
     unitList = units || [];
     const grid = $('ug');
     const drawer = $('dw');
     const panel = $('dpn');
     const select = $('jsel');
     if (!grid || !drawer || !panel || !select) return;
+    if (!unitList.length) {
+      grid.innerHTML = '<div class="box" style="grid-column:1/-1"><p class="note2">' +
+        (unavailable ? 'Service unit information is temporarily unavailable. Please try again shortly.' : 'No service units are currently published.') +
+        '</p></div>';
+      select.innerHTML = '<option value="">No service unit available</option>';
+      if ($('ucount')) $('ucount').textContent = '0 units';
+      return;
+    }
     let lastFocus = null;
 
     function normalizeUnit(u) {
@@ -581,12 +611,20 @@
     return sm + ' ' + s.getUTCDate() + ', ' + s.getUTCFullYear() + ' – ' + em + ' ' + e.getUTCDate() + ', ' + e.getUTCFullYear();
   }
 
-  function initPrayer(bulletin) {
+  function initPrayer(bulletin, unavailable = false) {
     prayerBulletin = bulletin || null;
     const grid = $('pg');
     const drawer = $('dw2');
     const panel = $('dpn2');
     if (!grid || !drawer || !panel) return;
+    if (!prayerBulletin || !(prayerBulletin.days || []).length) {
+      grid.innerHTML = '<div class="box" style="grid-column:1/-1"><p class="note2">' +
+        (unavailable ? 'Prayer bulletin information is temporarily unavailable. Please try again shortly.' : 'No prayer bulletin is currently published.') +
+        '</p></div>';
+      if ($('bulletinRange')) $('bulletinRange').textContent = unavailable ? 'Unavailable' : 'No bulletin';
+      if ($('prayerGuidelines')) $('prayerGuidelines').textContent = '';
+      return;
+    }
     let lastFocus = null;
     const B = [];
     if (prayerBulletin) {
@@ -673,7 +711,7 @@
   }
 
   // ---- announcements -----------------------------------------------------
-  function initAnnouncements(items) {
+  function initAnnouncements(items, unavailable = false) {
     announcementSlides = items || [];
     const slides = $('sls');
     const dots = $('adt');
@@ -682,6 +720,21 @@
     const prevButton = $('apv');
     const nextButton = $('anx');
     if (!slides || !dots || !counter || !progress || !prevButton || !nextButton) return;
+    if (!announcementSlides.length) {
+      const message = unavailable
+        ? 'Announcement information is temporarily unavailable. Please try again shortly.'
+        : 'No announcements are currently published.';
+      slides.innerHTML = '<div class="sd b2 on"><span class="lb">Announcement Bulletin</span><h2>' + esc(message) + '</h2></div>';
+      dots.innerHTML = '';
+      counter.textContent = '';
+      progress.style.width = '0';
+      prevButton.disabled = true;
+      nextButton.disabled = true;
+      window.__lfcAnnouncementGo = function () {};
+      window.__lfcAnnouncementNext = function () {};
+      window.__lfcAnnouncementPrev = function () {};
+      return;
+    }
     let current = 0;
     const S = announcementSlides.map(function (x) {
       return {
@@ -695,7 +748,7 @@
       if (x.image) h += '<img class="sd-image" src="' + attr(x.image) + '" alt="">';
       if (x.lab) h += '<span class="lb">' + esc(x.lab) + '</span>';
       h += '<h2>' + x.h + '</h2>';
-      if (x.body) h += '<p>' + x.body + '</p>';
+      if (x.body) h += '<p>' + String(x.body).replace(/\n/g, '<br>') + '</p>';
       if (x.items && x.items.length) {
         h += '<div class="its2">' + x.items.map(function (t) {
           return '<div class="it2"><b>' + esc(t[0]) + '</b><span>' + esc(t[1]) + '</span></div>';
@@ -747,7 +800,7 @@
   }
 
   // ---- hymns -------------------------------------------------------------
-  function initHymns(items) {
+  function initHymns(items, unavailable = false) {
     hymnList = items || [];
     const list = $('hl');
     const face = $('hf');
@@ -766,8 +819,16 @@
     });
     if (!H.length) {
       list.innerHTML = '';
-      face.innerHTML = '<p class="sb2">No hymns are currently published. Please check back soon.</p>';
+      face.innerHTML = '<p class="sb2">' +
+        (unavailable ? 'Hymn information is temporarily unavailable. Please try again shortly.' : 'No hymns are currently published. Please check back soon.') +
+        '</p>';
       counter.textContent = '';
+      dots.innerHTML = '';
+      progress.style.width = '0';
+      prevButton.disabled = true;
+      nextButton.disabled = true;
+      window.__lfcHymnNext = function () {};
+      window.__lfcHymnPrev = function () {};
       return;
     }
     let hymnIndex = 0;
@@ -879,7 +940,9 @@
         if (el) setTimeout(function () { el.scrollIntoView(); }, 30);
         else scrollTo(0, 0);
       }
+      const hadRoute = wasRoute;
       wasRoute = Boolean(current);
+      if (!current && hadRoute) refreshSiteContent();
     }
     addEventListener('hashchange', route);
     route();
@@ -909,30 +972,117 @@
   }
 
   // ---- bootstrap ---------------------------------------------------------
-  async function bootstrap() {
-    let data;
-    try {
-      const response = await fetch('/api/v1/site', { headers: { 'Accept': 'application/json' } });
-      if (!response.ok) throw new Error('Site data failed with ' + response.status);
-      data = await response.json();
-    } catch (error) {
-      console.error('Unable to load church content:', error);
-      const status = $('prayerStatus');
-      if (status) setStatus(status, 'Unable to load church content. Please refresh the page.', true);
-      return;
-    }
-    renderChurchInfo(data.church);
-    initProgramme(data.programmes || []);
+  // Static interactions (hero slider, theme, countdown, navigation, forms and
+  // routing) must work even if the content API is temporarily unavailable.
+  function initStaticUI() {
     initJoinCards();
     initStrip();
     initHero();
     initForms();
-    initUnits(data.service_units || []);
-    initPrayer(data.prayer_bulletin);
-    initAnnouncements(data.announcements || []);
-    initHymns(data.hymns || []);
     initRouting();
   }
 
+  async function fetchJSON(url) {
+    const response = await fetch(url, { headers: { 'Accept': 'application/json' } });
+    if (!response.ok) {
+      const error = new Error('Request failed with ' + response.status);
+      error.status = response.status;
+      throw error;
+    }
+    return response.json();
+  }
+
+  function itemsOf(payload) {
+    if (payload && Array.isArray(payload.items)) return payload.items;
+    return Array.isArray(payload) ? payload : [];
+  }
+
+  async function loadSiteData() {
+    try {
+      const data = await fetchJSON('/api/v1/site');
+      if (data && typeof data === 'object') return { data, unavailable: {} };
+    } catch (error) {
+      console.error('Site aggregate failed; loading public endpoints individually:', error);
+    }
+    const definitions = [
+      ['church', '/api/v1/church', (p) => p],
+      ['programmes', '/api/v1/programmes', itemsOf],
+      ['service_units', '/api/v1/service-units', itemsOf],
+      ['announcements', '/api/v1/announcements', itemsOf],
+      ['prayer_bulletin', '/api/v1/prayer-bulletins/current', (p) => p],
+      ['hymns', '/api/v1/hymns', itemsOf],
+      ['events', '/api/v1/events', itemsOf],
+    ];
+    const data = {};
+    const unavailable = {};
+    let successes = 0;
+    await Promise.all(definitions.map(async ([key, url, extract]) => {
+      try {
+        const payload = await fetchJSON(url);
+        data[key] = extract(payload);
+        unavailable[key] = false;
+        successes++;
+      } catch (error) {
+        if (key === 'prayer_bulletin' && error.status === 404) {
+          data[key] = null;
+          unavailable[key] = false;
+          successes++;
+        } else {
+          data[key] = undefined;
+          unavailable[key] = true;
+        }
+      }
+    }));
+    if (successes === 0) throw new Error('All public content endpoints failed');
+    return { data, unavailable };
+  }
+
+  async function refreshSiteContent() {
+    try {
+      const result = await loadSiteData();
+      if (!result || !result.data) return;
+      const data = result.data;
+      if (data.church) renderChurchInfo(data.church);
+      if (Array.isArray(data.programmes)) initProgramme(data.programmes.length ? data.programmes : FALLBACK_PROGRAMMES);
+      if (Array.isArray(data.service_units)) initUnits(data.service_units);
+      if (data.prayer_bulletin !== undefined) initPrayer(data.prayer_bulletin);
+      if (Array.isArray(data.announcements)) initAnnouncements(data.announcements);
+      if (Array.isArray(data.hymns)) initHymns(data.hymns);
+    } catch (_) { /* keep current content */ }
+  }
+
+  async function bootstrap() {
+    let result = null;
+    try {
+      result = await loadSiteData();
+    } catch (error) {
+      console.error('Unable to load church content:', error);
+    }
+
+    if (result && result.data) {
+      const data = result.data;
+      const unavailable = result.unavailable || {};
+      renderChurchInfo(data.church || {});
+      const programmes = Array.isArray(data.programmes) && data.programmes.length
+        ? data.programmes
+        : FALLBACK_PROGRAMMES;
+      initProgramme(programmes);
+      initUnits(data.service_units || [], Boolean(unavailable.service_units || data.service_units === undefined));
+      initPrayer(data.prayer_bulletin || null, Boolean(unavailable.prayer_bulletin || data.prayer_bulletin === undefined));
+      initAnnouncements(data.announcements || [], Boolean(unavailable.announcements || data.announcements === undefined));
+      initHymns(data.hymns || [], Boolean(unavailable.hymns || data.hymns === undefined));
+      return;
+    }
+
+    // API unavailable: keep the template layout alive with the original
+    // weekly schedule and clear, non-blank status content in other sections.
+    initProgramme(FALLBACK_PROGRAMMES);
+    initUnits([], true);
+    initPrayer(null, true);
+    initAnnouncements([], true);
+    initHymns([], true);
+  }
+
+  initStaticUI();
   bootstrap();
 })();

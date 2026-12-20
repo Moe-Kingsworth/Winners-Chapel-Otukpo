@@ -10,15 +10,16 @@ import (
 
 const announcementColumns = `id::text, label, title, body, slide_type, bg_variant,
 	items, subtitle, image_url, is_published, published_at, display_order,
-	created_at, updated_at`
+	archived_at, created_at, updated_at`
 
 func scanAnnouncement(scanner interface{ Scan(...any) error }) (models.Announcement, error) {
 	var a models.Announcement
 	var itemsRaw []byte
 	var publishedAt sql.NullTime
+	var archivedAt sql.NullTime
 	err := scanner.Scan(&a.ID, &a.Label, &a.Title, &a.Body, &a.SlideType,
 		&a.BGVariant, &itemsRaw, &a.Subtitle, &a.ImageURL, &a.IsPublished,
-		&publishedAt, &a.DisplayOrder, &a.CreatedAt, &a.UpdatedAt)
+		&publishedAt, &a.DisplayOrder, &archivedAt, &a.CreatedAt, &a.UpdatedAt)
 	if err != nil {
 		return a, err
 	}
@@ -32,6 +33,10 @@ func scanAnnouncement(scanner interface{ Scan(...any) error }) (models.Announcem
 		t := publishedAt.Time
 		a.PublishedAt = &t
 	}
+	if archivedAt.Valid {
+		t := archivedAt.Time
+		a.ArchivedAt = &t
+	}
 	return a, nil
 }
 
@@ -39,7 +44,7 @@ func (s *Postgres) ListAnnouncements(ctx context.Context, publishedOnly bool) ([
 	rows, err := s.db.QueryContext(ctx, `
 		select `+announcementColumns+`
 		  from public.announcements
-		 where (not $1 or is_published)
+		 where (not $1 or (is_published and archived_at is null))
 		 order by display_order, created_at`, publishedOnly)
 	if err != nil {
 		return nil, err
@@ -72,6 +77,7 @@ func (s *Postgres) CreateAnnouncement(ctx context.Context, a *models.Announcemen
 	}
 	a.PublishedAt = boolFromPublished(a.IsPublished, a.PublishedAt)
 	var publishedAt sql.NullTime
+	var archivedAt sql.NullTime
 	err = s.db.QueryRowContext(ctx, `
 		insert into public.announcements
 			(label, title, body, slide_type, bg_variant, items, subtitle, image_url,
@@ -82,12 +88,16 @@ func (s *Postgres) CreateAnnouncement(ctx context.Context, a *models.Announcemen
 		a.Subtitle, a.ImageURL, a.IsPublished, nullableTime(a.PublishedAt), a.DisplayOrder,
 	).Scan(&a.ID, &a.Label, &a.Title, &a.Body, &a.SlideType, &a.BGVariant,
 		&items, &a.Subtitle, &a.ImageURL, &a.IsPublished, &publishedAt,
-		&a.DisplayOrder, &a.CreatedAt, &a.UpdatedAt)
+		&a.DisplayOrder, &archivedAt, &a.CreatedAt, &a.UpdatedAt)
 	if publishedAt.Valid {
 		t := publishedAt.Time
 		a.PublishedAt = &t
 	} else {
 		a.PublishedAt = nil
+	}
+	if archivedAt.Valid {
+		t := archivedAt.Time
+		a.ArchivedAt = &t
 	}
 	return mapErr(err)
 }
@@ -102,7 +112,8 @@ func (s *Postgres) UpdateAnnouncement(ctx context.Context, a *models.Announcemen
 		update public.announcements set
 			label = $2, title = $3, body = $4, slide_type = $5, bg_variant = $6,
 			items = $7::jsonb, subtitle = $8, image_url = $9, is_published = $10,
-			published_at = $11, display_order = $12
+			published_at = $11, display_order = $12,
+			archived_at = case when $10 then null else archived_at end
 		where id = $1::uuid`,
 		a.ID, a.Label, a.Title, a.Body, a.SlideType, a.BGVariant, string(items),
 		a.Subtitle, a.ImageURL, a.IsPublished, nullableTime(a.PublishedAt), a.DisplayOrder,
@@ -135,15 +146,20 @@ func nonNilPairs(in [][]string) [][]string {
 }
 
 const hymnColumns = `id::text, number, title, author, group_label, verses, refrain,
-	is_published, display_order, created_at, updated_at`
+	is_published, display_order, archived_at, created_at, updated_at`
 
 func scanHymn(scanner interface{ Scan(...any) error }) (models.Hymn, error) {
 	var h models.Hymn
 	var versesRaw []byte
+	var archivedAt sql.NullTime
 	err := scanner.Scan(&h.ID, &h.Number, &h.Title, &h.Author, &h.GroupLabel,
-		&versesRaw, &h.Refrain, &h.IsPublished, &h.DisplayOrder, &h.CreatedAt, &h.UpdatedAt)
+		&versesRaw, &h.Refrain, &h.IsPublished, &h.DisplayOrder, &archivedAt, &h.CreatedAt, &h.UpdatedAt)
 	if err != nil {
 		return h, err
+	}
+	if archivedAt.Valid {
+		t := archivedAt.Time
+		h.ArchivedAt = &t
 	}
 	if err := decodeJSON(versesRaw, &h.Verses); err != nil {
 		return h, err
@@ -158,7 +174,7 @@ func (s *Postgres) ListHymns(ctx context.Context, publishedOnly bool) ([]models.
 	rows, err := s.db.QueryContext(ctx, `
 		select `+hymnColumns+`
 		  from public.hymns
-		 where (not $1 or is_published)
+		 where (not $1 or (is_published and archived_at is null))
 		 order by display_order, number`, publishedOnly)
 	if err != nil {
 		return nil, err
@@ -189,6 +205,7 @@ func (s *Postgres) CreateHymn(ctx context.Context, h *models.Hymn) error {
 	if err != nil {
 		return err
 	}
+	var archivedAt sql.NullTime
 	err = s.db.QueryRowContext(ctx, `
 		insert into public.hymns
 			(number, title, author, group_label, verses, refrain, is_published, display_order)
@@ -197,7 +214,11 @@ func (s *Postgres) CreateHymn(ctx context.Context, h *models.Hymn) error {
 		h.Number, h.Title, h.Author, h.GroupLabel, string(verses), h.Refrain,
 		h.IsPublished, h.DisplayOrder,
 	).Scan(&h.ID, &h.Number, &h.Title, &h.Author, &h.GroupLabel, &verses,
-		&h.Refrain, &h.IsPublished, &h.DisplayOrder, &h.CreatedAt, &h.UpdatedAt)
+		&h.Refrain, &h.IsPublished, &h.DisplayOrder, &archivedAt, &h.CreatedAt, &h.UpdatedAt)
+	if archivedAt.Valid {
+		t := archivedAt.Time
+		h.ArchivedAt = &t
+	}
 	return mapErr(err)
 }
 
@@ -209,7 +230,8 @@ func (s *Postgres) UpdateHymn(ctx context.Context, h *models.Hymn) error {
 	res, err := s.db.ExecContext(ctx, `
 		update public.hymns set
 			number = $2, title = $3, author = $4, group_label = $5,
-			verses = $6::jsonb, refrain = $7, is_published = $8, display_order = $9
+			verses = $6::jsonb, refrain = $7, is_published = $8, display_order = $9,
+			archived_at = case when $8 then null else archived_at end
 		where id = $1::uuid`,
 		h.ID, h.Number, h.Title, h.Author, h.GroupLabel, string(verses),
 		h.Refrain, h.IsPublished, h.DisplayOrder,
@@ -235,19 +257,24 @@ func (s *Postgres) DeleteHymn(ctx context.Context, id string) error {
 }
 
 const eventColumns = `id::text, title, description, starts_at, ends_at,
-	location, image_url, is_published, created_at, updated_at`
+	location, image_url, is_published, archived_at, created_at, updated_at`
 
 func scanEvent(scanner interface{ Scan(...any) error }) (models.Event, error) {
 	var e models.Event
 	var endsAt sql.NullTime
+	var archivedAt sql.NullTime
 	err := scanner.Scan(&e.ID, &e.Title, &e.Description, &e.StartsAt, &endsAt,
-		&e.Location, &e.ImageURL, &e.IsPublished, &e.CreatedAt, &e.UpdatedAt)
+		&e.Location, &e.ImageURL, &e.IsPublished, &archivedAt, &e.CreatedAt, &e.UpdatedAt)
 	if err != nil {
 		return e, err
 	}
 	if endsAt.Valid {
 		t := endsAt.Time
 		e.EndsAt = &t
+	}
+	if archivedAt.Valid {
+		t := archivedAt.Time
+		e.ArchivedAt = &t
 	}
 	return e, nil
 }
@@ -256,7 +283,7 @@ func (s *Postgres) ListEvents(ctx context.Context, publishedOnly bool) ([]models
 	rows, err := s.db.QueryContext(ctx, `
 		select `+eventColumns+`
 		  from public.events
-		 where (not $1 or is_published)
+		 where (not $1 or (is_published and archived_at is null))
 		 order by starts_at`, publishedOnly)
 	if err != nil {
 		return nil, err
@@ -284,6 +311,7 @@ func (s *Postgres) GetEvent(ctx context.Context, id string) (models.Event, error
 
 func (s *Postgres) CreateEvent(ctx context.Context, e *models.Event) error {
 	var endsAt sql.NullTime
+	var archivedAt sql.NullTime
 	err := s.db.QueryRowContext(ctx, `
 		insert into public.events
 			(title, description, starts_at, ends_at, location, image_url, is_published)
@@ -292,7 +320,7 @@ func (s *Postgres) CreateEvent(ctx context.Context, e *models.Event) error {
 		e.Title, e.Description, e.StartsAt, nullableTime(e.EndsAt), e.Location,
 		e.ImageURL, e.IsPublished,
 	).Scan(&e.ID, &e.Title, &e.Description, &e.StartsAt, &endsAt, &e.Location,
-		&e.ImageURL, &e.IsPublished, &e.CreatedAt, &e.UpdatedAt)
+		&e.ImageURL, &e.IsPublished, &archivedAt, &e.CreatedAt, &e.UpdatedAt)
 	if err != nil {
 		return mapErr(err)
 	}
@@ -302,6 +330,10 @@ func (s *Postgres) CreateEvent(ctx context.Context, e *models.Event) error {
 	} else {
 		e.EndsAt = nil
 	}
+	if archivedAt.Valid {
+		t := archivedAt.Time
+		e.ArchivedAt = &t
+	}
 	return nil
 }
 
@@ -309,7 +341,8 @@ func (s *Postgres) UpdateEvent(ctx context.Context, e *models.Event) error {
 	res, err := s.db.ExecContext(ctx, `
 		update public.events set
 			title = $2, description = $3, starts_at = $4, ends_at = $5,
-			location = $6, image_url = $7, is_published = $8
+			location = $6, image_url = $7, is_published = $8,
+			archived_at = case when $8 then null else archived_at end
 		where id = $1::uuid`,
 		e.ID, e.Title, e.Description, e.StartsAt, nullableTime(e.EndsAt),
 		e.Location, e.ImageURL, e.IsPublished,

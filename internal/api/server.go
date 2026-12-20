@@ -1,13 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -19,21 +19,27 @@ import (
 
 // Server wires HTTP routes to the store, configuration and logger.
 type Server struct {
-	cfg         config.Config
-	store       store.Store
-	logger      *slog.Logger
-	loginLimits *loginLimiter
+	cfg          config.Config
+	store        store.Store
+	mediaStorage media.Storage
+	logger       *slog.Logger
+	loginLimits  *loginLimiter
 }
 
 func NewServer(cfg config.Config, st store.Store, logger *slog.Logger) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	var mediaStorage media.Storage = media.NewLocalStorage(cfg.UploadDir)
+	if cfg.SupabaseURL != "" && cfg.SupabaseServiceRoleKey != "" {
+		mediaStorage = media.NewSupabaseStorage(cfg.SupabaseURL, cfg.SupabaseServiceRoleKey, cfg.SupabaseStorageBucket, nil)
+	}
 	return &Server{
-		cfg:         cfg,
-		store:       st,
-		logger:      logger,
-		loginLimits: newLoginLimiter(),
+		cfg:          cfg,
+		store:        st,
+		mediaStorage: mediaStorage,
+		logger:       logger,
+		loginLimits:  newLoginLimiter(),
 	}
 }
 
@@ -87,6 +93,10 @@ func (s *Server) Handler() http.Handler {
 	s.registerSubmissionRoutes(mux)
 	// Admin media
 	s.registerMediaRoutes(mux)
+	// Admin document imports, content archiving and dashboard overview
+	s.registerImportRoutes(mux)
+	s.registerContentActionRoutes(mux)
+	mux.Handle("GET /api/v1/admin/dashboard", s.admin(nil, s.handleAdminDashboard))
 
 	// API fallback returns JSON 404 rather than the public HTML shell.
 	// Method-specific patterns avoid conflicting with the GET-only static root.
@@ -126,28 +136,30 @@ func (s *Server) handleMediaFile(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	path := filepath.Join(s.cfg.UploadDir, filename)
-	file, err := os.Open(path)
+	object, err := s.mediaStorage.Open(r.Context(), filename)
 	if err != nil {
-		http.NotFound(w, r)
+		if errors.Is(err, media.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		s.logError(r, err, "media fetch failed")
+		http.Error(w, "Media temporarily unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || info.IsDir() {
-		http.NotFound(w, r)
+	defer object.Body.Close()
+	data, err := io.ReadAll(object.Body)
+	if err != nil {
+		s.logError(r, err, "media read failed")
+		http.Error(w, "Media temporarily unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	switch strings.ToLower(filepath.Ext(filename)) {
-	case ".jpg", ".jpeg":
-		w.Header().Set("Content-Type", "image/jpeg")
-	case ".png":
-		w.Header().Set("Content-Type", "image/png")
-	case ".webp":
-		w.Header().Set("Content-Type", "image/webp")
+	contentType := object.ContentType
+	if contentType == "" {
+		contentType = "application/octet-stream"
 	}
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "public, max-age=86400")
-	http.ServeContent(w, r, filename, info.ModTime(), file)
+	http.ServeContent(w, r, filename, object.ModTime, bytes.NewReader(data))
 }
 
 func writeStoreError(w http.ResponseWriter, r *http.Request, s *Server, err error, entity string) {

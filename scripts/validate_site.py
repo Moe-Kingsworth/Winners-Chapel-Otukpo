@@ -72,8 +72,8 @@ def validate(root: Path) -> list[str]:
         errors.append("placeholder telephone number remains in public HTML")
     if "<script>" in html:
         errors.append("inline script block remains in public HTML")
-    if 'src="/app.js"' not in html:
-        errors.append("public HTML must load /app.js")
+    if '<script type="module" src="/app.js"></script>' not in html:
+        errors.append('public HTML must load /app.js as a Vite module script')
     if 'href="/styles.css"' not in html:
         errors.append("public HTML must load /styles.css")
 

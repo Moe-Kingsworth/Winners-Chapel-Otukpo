@@ -19,7 +19,7 @@ Standard status codes: `200`, `201`, `204`, `400` validation, `401` unauthentica
 | Method | Path | Description |
 | --- | --- | --- |
 | GET | `/health` | Database-backed health check. |
-| GET | `/site` | Aggregate public payload: church settings, programmes, service units, announcements, current prayer bulletin, hymns and events. |
+| GET | `/site` | Aggregate public payload: church settings, programmes, service units, announcements, current prayer bulletin, hymns and events. Only published, non-archived items are returned. |
 | GET | `/church` | Church contact and site settings. |
 | GET | `/programmes` | Published weekly programme items. |
 | GET | `/service-units` | Published service units (responsibilities, leadership, members, meeting info, requirements, how to join, contact info). |
@@ -153,9 +153,34 @@ Fields: `title`, `description`, `starts_at` (RFC3339), optional `ends_at` (RFC33
 ### Media
 
 - `GET /admin/media`
-- `POST /admin/media` — multipart form fields `file` and optional `alt_text`. JPEG, PNG and WebP only; size limit `MAX_UPLOAD_MB` (default 10 MB); random filename; served from `/media/{filename}`.
+- `POST /admin/media` — multipart form fields `file` and optional `alt_text`. JPEG, PNG and WebP only; size limit `MAX_UPLOAD_MB` (default 10 MB); random filename; stored in Supabase Storage when configured (local disk in development) and served through `/media/{filename}` so the bucket can remain private.
 - `PATCH /admin/media/{id}` — body `{"alt_text":"..."}`.
 - `DELETE /admin/media/{id}` — admin role only; removes the database record and stored file.
+
+### Content status actions
+
+- `PATCH /admin/content/{resource}/{id}/publish` — body `{"is_published": true|false}`. Resources: `programmes`, `service-units`, `announcements`, `prayer-bulletins`, `hymns`, `events`. Publishing clears archived state; unpublishing hides the item publicly.
+- `PATCH /admin/content/{resource}/{id}/archive` — body `{"archived": true|false}`. Archiving sets `archived_at` and unpublishes the item; restoring clears `archived_at` and returns it to draft state.
+- `GET /admin/dashboard` — persisted counts for every content resource (total/published/draft/archived), submissions, media and imported documents.
+
+### DOCX/TXT imports
+
+- `POST /admin/imports` — multipart fields: `file` (.docx or .txt, max `MAX_IMPORT_MB`, default 5 MB) and `kind` (`prayer_bulletin`, `hymn`, `announcement`). The server validates the extension/content, extracts text deterministically, parses the selected structure and stores the source document in Supabase Storage (or local disk in development). Response `201`:
+
+```json
+{
+  "document": { "id": "uuid", "kind": "hymn", "original_name": "hymn.docx", "sha256": "..." },
+  "kind": "hymn",
+  "draft": { "...": "parsed draft with is_published=false" },
+  "warnings": []
+}
+```
+
+- Duplicate content for the same kind (same SHA-256 while the import record exists) returns `409` with `code: duplicate_import`.
+- Supported errors: `400` unsupported/empty/corrupt document, `413` oversized document, `422` unparseable structure.
+- `GET /admin/import-documents` — list uploaded import source documents.
+- `GET /admin/import-documents/{id}/download` — authenticated download of the stored original document.
+- `DELETE /admin/import-documents/{id}` — admin role; removes the database record and stored file (allows re-import afterward).
 
 ### Administrators (admin role)
 
@@ -163,4 +188,4 @@ Fields: `title`, `description`, `starts_at` (RFC3339), optional `ends_at` (RFC33
 - `PUT /admin/users/{id}`
 - `DELETE /admin/users/{id}`
 
-Fields: `email`, `name`, `role` (`admin`/`editor`), `password` (required on create, min 10 chars; optional on update), `is_active`. The last active administrator cannot be demoted, deactivated or deleted, and an administrator cannot delete their own account.
+Fields: `email`, `name`, `role` (`admin`/`editor`), `password` (required on create, min 10 chars; optional on update), `is_active`. The last active administrator cannot be demoted, deactivated or deleted, and an administrator cannot delete their own account. Changing a password or deactivating an administrator revokes that user's existing sessions.

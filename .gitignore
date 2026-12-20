@@ -5,6 +5,10 @@
 data/uploads/*
 !data/uploads/.gitkeep
 
+# Node / Vite build output
+node_modules/
+dist/
+
 # Go
 /bin/
 *.test
@@ -19,3 +23,6 @@ __pycache__/
 .DS_Store
 .idea/
 .vscode/
+
+# Vercel local link metadata
+.vercel/

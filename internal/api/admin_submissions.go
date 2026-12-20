@@ -118,7 +118,7 @@ func (s *Server) handleAdminUploadMedia(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer file.Close()
-	saved, err := media.Save(s.cfg.UploadDir, file, s.cfg.MaxUploadBytes)
+	saved, err := s.mediaStorage.Save(r.Context(), file, s.cfg.MaxUploadBytes)
 	if err != nil {
 		switch {
 		case errors.Is(err, media.ErrUnsupportedType):
@@ -148,7 +148,7 @@ func (s *Server) handleAdminUploadMedia(w http.ResponseWriter, r *http.Request) 
 		asset.CreatedBy = &id
 	}
 	if err := s.store.CreateMedia(r.Context(), asset); err != nil {
-		_ = media.Remove(s.cfg.UploadDir, asset.Filename)
+		_ = s.mediaStorage.Remove(r.Context(), asset.Filename)
 		writeStoreError(w, r, s, err, "media")
 		return
 	}
@@ -202,7 +202,7 @@ func (s *Server) handleAdminDeleteMedia(w http.ResponseWriter, r *http.Request) 
 		writeStoreError(w, r, s, err, "media asset")
 		return
 	}
-	if err := media.Remove(s.cfg.UploadDir, asset.Filename); err != nil {
+	if err := s.mediaStorage.Remove(r.Context(), asset.Filename); err != nil {
 		s.logError(r, err, "media file cleanup failed")
 	}
 	w.WriteHeader(http.StatusNoContent)
