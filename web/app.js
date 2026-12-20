@@ -203,6 +203,10 @@
     const track = $('track');
     const curve = $('curve');
     if (!track || !curve) return;
+    // Remove any previously rendered cards so refreshes do not duplicate the timeline.
+    Array.from(track.querySelectorAll('.day')).forEach(function (node) { node.remove(); });
+    programmeCards = [];
+    curve.innerHTML = '';
     let active = 0;
     let cards = programmeCards;
     let path1;
@@ -744,7 +748,7 @@
       if (x.image) h += '<img class="sd-image" src="' + attr(x.image) + '" alt="">';
       if (x.lab) h += '<span class="lb">' + esc(x.lab) + '</span>';
       h += '<h2>' + x.h + '</h2>';
-      if (x.body) h += '<p>' + x.body + '</p>';
+      if (x.body) h += '<p>' + String(x.body).replace(/\n/g, '<br>') + '</p>';
       if (x.items && x.items.length) {
         h += '<div class="its2">' + x.items.map(function (t) {
           return '<div class="it2"><b>' + esc(t[0]) + '</b><span>' + esc(t[1]) + '</span></div>';
@@ -936,7 +940,9 @@
         if (el) setTimeout(function () { el.scrollIntoView(); }, 30);
         else scrollTo(0, 0);
       }
+      const hadRoute = wasRoute;
       wasRoute = Boolean(current);
+      if (!current && hadRoute) refreshSiteContent();
     }
     addEventListener('hashchange', route);
     route();
@@ -976,26 +982,95 @@
     initRouting();
   }
 
-  async function bootstrap() {
-    let data = null;
+  async function fetchJSON(url) {
+    const response = await fetch(url, { headers: { 'Accept': 'application/json' } });
+    if (!response.ok) {
+      const error = new Error('Request failed with ' + response.status);
+      error.status = response.status;
+      throw error;
+    }
+    return response.json();
+  }
+
+  function itemsOf(payload) {
+    if (payload && Array.isArray(payload.items)) return payload.items;
+    return Array.isArray(payload) ? payload : [];
+  }
+
+  async function loadSiteData() {
     try {
-      const response = await fetch('/api/v1/site', { headers: { 'Accept': 'application/json' } });
-      if (!response.ok) throw new Error('Site data failed with ' + response.status);
-      data = await response.json();
+      const data = await fetchJSON('/api/v1/site');
+      if (data && typeof data === 'object') return { data, unavailable: {} };
+    } catch (error) {
+      console.error('Site aggregate failed; loading public endpoints individually:', error);
+    }
+    const definitions = [
+      ['church', '/api/v1/church', (p) => p],
+      ['programmes', '/api/v1/programmes', itemsOf],
+      ['service_units', '/api/v1/service-units', itemsOf],
+      ['announcements', '/api/v1/announcements', itemsOf],
+      ['prayer_bulletin', '/api/v1/prayer-bulletins/current', (p) => p],
+      ['hymns', '/api/v1/hymns', itemsOf],
+      ['events', '/api/v1/events', itemsOf],
+    ];
+    const data = {};
+    const unavailable = {};
+    let successes = 0;
+    await Promise.all(definitions.map(async ([key, url, extract]) => {
+      try {
+        const payload = await fetchJSON(url);
+        data[key] = extract(payload);
+        unavailable[key] = false;
+        successes++;
+      } catch (error) {
+        if (key === 'prayer_bulletin' && error.status === 404) {
+          data[key] = null;
+          unavailable[key] = false;
+          successes++;
+        } else {
+          data[key] = undefined;
+          unavailable[key] = true;
+        }
+      }
+    }));
+    if (successes === 0) throw new Error('All public content endpoints failed');
+    return { data, unavailable };
+  }
+
+  async function refreshSiteContent() {
+    try {
+      const result = await loadSiteData();
+      if (!result || !result.data) return;
+      const data = result.data;
+      if (data.church) renderChurchInfo(data.church);
+      if (Array.isArray(data.programmes)) initProgramme(data.programmes.length ? data.programmes : FALLBACK_PROGRAMMES);
+      if (Array.isArray(data.service_units)) initUnits(data.service_units);
+      if (data.prayer_bulletin !== undefined) initPrayer(data.prayer_bulletin);
+      if (Array.isArray(data.announcements)) initAnnouncements(data.announcements);
+      if (Array.isArray(data.hymns)) initHymns(data.hymns);
+    } catch (_) { /* keep current content */ }
+  }
+
+  async function bootstrap() {
+    let result = null;
+    try {
+      result = await loadSiteData();
     } catch (error) {
       console.error('Unable to load church content:', error);
     }
 
-    if (data && typeof data === 'object') {
+    if (result && result.data) {
+      const data = result.data;
+      const unavailable = result.unavailable || {};
       renderChurchInfo(data.church || {});
       const programmes = Array.isArray(data.programmes) && data.programmes.length
         ? data.programmes
         : FALLBACK_PROGRAMMES;
       initProgramme(programmes);
-      initUnits(data.service_units || []);
-      initPrayer(data.prayer_bulletin || null);
-      initAnnouncements(data.announcements || []);
-      initHymns(data.hymns || []);
+      initUnits(data.service_units || [], Boolean(unavailable.service_units || data.service_units === undefined));
+      initPrayer(data.prayer_bulletin || null, Boolean(unavailable.prayer_bulletin || data.prayer_bulletin === undefined));
+      initAnnouncements(data.announcements || [], Boolean(unavailable.announcements || data.announcements === undefined));
+      initHymns(data.hymns || [], Boolean(unavailable.hymns || data.hymns === undefined));
       return;
     }
 

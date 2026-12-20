@@ -227,6 +227,11 @@ func (s *Server) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, r, s, err, "admin user")
 		return
 	}
+	if hash != nil || !existing.IsActive {
+		if err := s.store.DeleteSessionsForAdminUser(r.Context(), existing.ID); err != nil {
+			s.logError(r, err, "revoke updated user sessions failed")
+		}
+	}
 	updated, err := s.store.GetAdminUser(r.Context(), existing.ID)
 	if err != nil {
 		writeStoreError(w, r, s, err, "admin user")

@@ -92,12 +92,26 @@ type Store interface {
 	UpdateMediaAlt(ctx context.Context, id, altText string) error
 	DeleteMedia(ctx context.Context, id string) error
 
+	// Content archiving / publication (resource is programmes, service-units,
+	// announcements, prayer-bulletins, hymns or events)
+	SetContentArchived(ctx context.Context, resource, id string, archived bool) error
+	SetContentPublished(ctx context.Context, resource, id string, published bool) error
+	GetAdminDashboard(ctx context.Context) (*models.AdminDashboard, error)
+
+	// Imported source documents (DOCX/TXT uploads)
+	FindImportDocumentByHash(ctx context.Context, kind, sha256 string) (*models.ImportDocument, error)
+	CreateImportDocument(ctx context.Context, doc *models.ImportDocument) error
+	ListImportDocuments(ctx context.Context) ([]models.ImportDocument, error)
+	GetImportDocument(ctx context.Context, id string) (models.ImportDocument, error)
+	DeleteImportDocument(ctx context.Context, id string) error
+
 	// Admin authentication and users
 	GetAdminUserByEmail(ctx context.Context, email string) (models.AdminUser, string, error)
 	GetSession(ctx context.Context, tokenHash string) (*AdminSession, *models.AdminUser, error)
 	TouchSession(ctx context.Context, sessionID string) error
 	CreateSession(ctx context.Context, session *AdminSession) error
 	DeleteSession(ctx context.Context, tokenHash string) error
+	DeleteSessionsForAdminUser(ctx context.Context, userID string) error
 	DeleteExpiredSessions(ctx context.Context) error
 	ListAdminUsers(ctx context.Context) ([]models.AdminUser, error)
 	GetAdminUser(ctx context.Context, id string) (models.AdminUser, error)

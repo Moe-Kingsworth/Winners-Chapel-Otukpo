@@ -64,6 +64,11 @@ func (s *Postgres) DeleteSession(ctx context.Context, tokenHash string) error {
 	return mapErr(err)
 }
 
+func (s *Postgres) DeleteSessionsForAdminUser(ctx context.Context, userID string) error {
+	_, err := s.db.ExecContext(ctx, `delete from public.admin_sessions where admin_user_id = $1::uuid`, userID)
+	return mapErr(err)
+}
+
 func (s *Postgres) DeleteExpiredSessions(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `delete from public.admin_sessions where expires_at < now()`)
 	return mapErr(err)

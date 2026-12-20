@@ -111,3 +111,15 @@ tr:last-child td { border-bottom: 0; }
   .form-grid { grid-template-columns: 1fr; }
   .row-card { grid-template-columns: 1fr; }
 }
+.stat-button { display: block; width: 100%; text-align: left; cursor: pointer; color: inherit; font: inherit; }
+.stat-button:hover { border-color: var(--orange); box-shadow: 0 10px 24px rgba(255, 122, 47, .12); }
+.stat-button span small { display: block; margin-top: 4px; font-size: .7rem; }
+.import-box { border: 1px dashed var(--line); border-radius: 14px; padding: 14px; background: #fff; display: grid; gap: 10px; }
+.import-box .import-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.import-box input[type="file"] { flex: 1 1 220px; width: auto; }
+.import-status { font-size: .84rem; margin: 0; }
+.import-status.error { color: #a31620; }
+.import-warnings { color: #8a4a12; font-size: .82rem; margin: 4px 0 0; padding-left: 18px; }
+.document-list { display: grid; gap: 10px; }
+.document-row { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: #fff; }
+.document-row small { color: var(--muted); }

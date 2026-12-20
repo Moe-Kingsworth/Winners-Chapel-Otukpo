@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -136,5 +137,89 @@ func TestSupabaseStorageRejectsUnsafeAndOversized(t *testing.T) {
 	}
 	if err := storage.Remove(context.Background(), "a/b.png"); err == nil {
 		t.Fatal("expected unsafe filename removal to fail")
+	}
+}
+
+func TestDocumentStorageLocalAndSupabase(t *testing.T) {
+	docx := []byte{'P', 'K', 0x03, 0x04, 1, 2, 3, 4}
+	local := NewLocalStorage(t.TempDir())
+	saved, err := local.SaveDocument(context.Background(), bytes.NewReader(docx), ".docx", 1024)
+	if err != nil {
+		t.Fatalf("local save document: %v", err)
+	}
+	if saved.StoragePath != "documents/"+saved.Filename || saved.MimeType == "" {
+		t.Fatalf("unexpected local document metadata: %+v", saved)
+	}
+	obj, err := local.OpenDocument(context.Background(), saved.StoragePath)
+	if err != nil {
+		t.Fatalf("local open document: %v", err)
+	}
+	got, _ := io.ReadAll(obj.Body)
+	_ = obj.Body.Close()
+	if !bytes.Equal(got, docx) {
+		t.Fatalf("local document bytes differ")
+	}
+	if err := local.RemoveDocument(context.Background(), saved.StoragePath); err != nil {
+		t.Fatalf("local remove document: %v", err)
+	}
+	if _, err := local.OpenDocument(context.Background(), saved.StoragePath); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound, got %v", err)
+	}
+
+	const secret = "document-service-key"
+	var uploaded []byte
+	var deleted []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+secret || r.Header.Get("apikey") != secret {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch r.Method {
+		case http.MethodPost:
+			uploaded, _ = io.ReadAll(r.Body)
+			if r.Header.Get("x-upsert") != "false" || r.Header.Get("Content-Type") != "application/vnd.openxmlformats-officedocument.wordprocessingml.document" {
+				t.Errorf("unexpected document upload headers: %v", r.Header)
+			}
+			w.WriteHeader(http.StatusOK)
+		case http.MethodGet:
+			w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+			_, _ = w.Write(uploaded)
+		case http.MethodDelete:
+			var payload struct {
+				Prefixes []string `json:"prefixes"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			deleted = append(deleted, payload.Prefixes...)
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.Error(w, "method", http.StatusMethodNotAllowed)
+		}
+	}))
+	defer server.Close()
+	supabase := NewSupabaseStorage(server.URL, secret, "church-media", server.Client())
+	remote, err := supabase.SaveDocument(context.Background(), bytes.NewReader(docx), ".docx", 1024)
+	if err != nil {
+		t.Fatalf("supabase save document: %v", err)
+	}
+	if remote.MimeType != "application/vnd.openxmlformats-officedocument.wordprocessingml.document" || !strings.HasPrefix(remote.StoragePath, "documents/") {
+		t.Fatalf("unexpected remote document metadata: %+v", remote)
+	}
+	obj, err = supabase.OpenDocument(context.Background(), remote.StoragePath)
+	if err != nil {
+		t.Fatalf("supabase open document: %v", err)
+	}
+	got, _ = io.ReadAll(obj.Body)
+	_ = obj.Body.Close()
+	if !bytes.Equal(got, docx) {
+		t.Fatal("remote document bytes differ")
+	}
+	if err := supabase.RemoveDocument(context.Background(), remote.StoragePath); err != nil {
+		t.Fatalf("supabase remove document: %v", err)
+	}
+	if len(deleted) != 1 || deleted[0] != remote.StoragePath {
+		t.Fatalf("deleted document prefixes = %v", deleted)
+	}
+	if _, err := supabase.OpenDocument(context.Background(), "../secret"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected invalid document path rejection, got %v", err)
 	}
 }

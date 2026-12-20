@@ -17,6 +17,30 @@ The supplied HTML template is the authoritative visual specification. The implem
 - **Supabase Storage:** `internal/media.Storage` uses local disk for development/tests and Supabase Storage (server-side service-role REST calls) when `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are configured. `/media/{filename}` proxies object reads through the Go server so the bucket can remain private; no secret reaches frontend code. No Vercel Blob or other storage provider is used.
 - **Frontend failure resilience:** static UI initialisers run before the content fetch; if `/api/v1/site` fails, the hero/navigation/theme/countdown/forms still work, Programmes uses the original template schedule fallback, and other dynamic sections show a clear temporary-unavailable message. Successful API responses remain authoritative.
 
+## Database security & RLS
+
+`migrations/0003_security_and_imports.sql` enables Row Level Security on every public table. `anon` and `authenticated` Supabase roles receive only `SELECT` on published, non-archived church settings, programmes, service units, announcements, prayer bulletins/days/points, hymns and events. Administrative tables (`admin_users`, `admin_sessions`, `submissions`, `media_assets`, `import_documents`) have RLS enabled with no public policies and no public grants. `service_role` retains full access for the Go backend (which also connects as the migration owner). Broad default privileges for browser roles are revoked. All administrative authorization is enforced server-side in Go with session + CSRF + role checks; RLS is defense in depth for direct Supabase clients.
+
+## Content lifecycle
+
+All editorial content supports `draft` (not published), `published`, and `archived` (`archived_at` set, forced unpublished). Public API/store queries filter `is_published AND archived_at IS NULL`. Archiving is reversible to draft via the admin UI; publish/unpublish and archive/restore use dedicated PATCH endpoints. Deleting is permanent and confirmation-protected in the UI. New content and imported content default to draft/unpublished.
+
+## DOCX/TXT import
+
+`internal/importer` performs deterministic extraction and parsing with no external AI service:
+
+- `.txt`: UTF-8 (with/without BOM) or UTF-16 (BOM); rejects invalid/binary data.
+- `.docx`: validates ZIP magic, reads `word/document.xml` (size-limited), extracts paragraph text and line breaks.
+- **Prayer Bulletin:** title, date/date range, guidelines, daily sections (weekday headings with optional date/theme), numbered or paragraph prayer points, inline/parenthetical/trailing Scripture references and passage lines; preserves wording and line breaks.
+- **Hymn:** title, hymn number, author/composer, group label, Verse/Stanza headings or blank-line stanzas, Refrain/Chorus.
+- **Announcement:** title, date (stored in Subtitle), category (Label), body paragraphs, optional item lines (`Label | Description` or `Label — Description`), slide type, background variant, image URL.
+
+Imported drafts are always `is_published=false`. The original file is stored under `documents/` in Supabase Storage (or local disk) with a SHA-256 hash; duplicate imports for the same kind are rejected with `409`. Documents are listed/downloadable/deletable from the Admin Media library. Upload size is controlled by `MAX_IMPORT_MB` (default 5 MB).
+
+## Service Units data flow
+
+The seed migration inserts 13 service units with `is_published=true` and empty/unverified leadership/contact/meeting fields. `0004_service_units_reconcile.sql` ensures they exist idempotently if an earlier seed was partial. `GET /api/v1/site` and `GET /api/v1/service-units` return published, non-archived units; `web/app.js` initializes the Service Units grid from those records, and falls back to per-endpoint fetching if `/site` fails. Admin can manage all fields and publish/unpublish/archive/delete. The empty page issue was caused by production JavaScript not loading (classic script not bundled by Vite) plus aggregate-only API loading; both are fixed and verified.
+
 ## Backend design
 
 - **Go standard library HTTP router** (`net/http.ServeMux` method + path patterns) avoids unnecessary framework dependencies.

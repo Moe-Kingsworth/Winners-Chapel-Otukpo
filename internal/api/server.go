@@ -93,6 +93,10 @@ func (s *Server) Handler() http.Handler {
 	s.registerSubmissionRoutes(mux)
 	// Admin media
 	s.registerMediaRoutes(mux)
+	// Admin document imports, content archiving and dashboard overview
+	s.registerImportRoutes(mux)
+	s.registerContentActionRoutes(mux)
+	mux.Handle("GET /api/v1/admin/dashboard", s.admin(nil, s.handleAdminDashboard))
 
 	// API fallback returns JSON 404 rather than the public HTML shell.
 	// Method-specific patterns avoid conflicting with the GET-only static root.

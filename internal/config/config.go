@@ -23,6 +23,7 @@ type Config struct {
 	SessionSecure          bool
 	SessionTTL             time.Duration
 	MaxUploadBytes         int64
+	MaxImportBytes         int64
 	ReadHeaderTimeout      time.Duration
 }
 
@@ -32,6 +33,10 @@ func Load() (Config, error) {
 	port := envOr("PORT", "8080")
 	addr := envOr("ADDR", ":"+strings.TrimPrefix(port, ":"))
 	maxMB, err := envInt64("MAX_UPLOAD_MB", 10)
+	if err != nil {
+		return Config{}, err
+	}
+	maxImportMB, err := envInt64("MAX_IMPORT_MB", 5)
 	if err != nil {
 		return Config{}, err
 	}
@@ -52,6 +57,7 @@ func Load() (Config, error) {
 		SessionSecure:          envBool("SESSION_SECURE", false),
 		SessionTTL:             time.Duration(ttlHours) * time.Hour,
 		MaxUploadBytes:         maxMB * 1024 * 1024,
+		MaxImportBytes:         maxImportMB * 1024 * 1024,
 		ReadHeaderTimeout:      10 * time.Second,
 	}
 	if cfg.DatabaseURL == "" {

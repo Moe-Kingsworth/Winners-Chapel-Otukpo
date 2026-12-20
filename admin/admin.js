@@ -71,6 +71,7 @@
       const fields = error.fields ? Object.values(error.fields).join(' ') : '';
       const err = new Error(fields || error.message || ('Request failed with ' + response.status));
       err.status = response.status;
+      err.code = error.code || '';
       throw err;
     }
     return data;
@@ -129,21 +130,32 @@
     };
   }
 
-  function switchView(view) {
+  function switchView(view, options = {}) {
     const item = NAV_ITEMS.find((n) => n.id === view);
     if (!item || (item.adminOnly && !isAdmin())) {
       showBanner('You do not have permission to open that section.', true);
       return;
     }
+    if (state.view === view && options.fromLocation && !options.force) return;
     state.view = view;
     state.editing = null;
     state.reviewItem = null;
     state.prayerDraft = null;
     state.mediaEdit = null;
+    if (!options.fromLocation) {
+      try { history.pushState({ view }, '', '#' + view); } catch (_) { /* history unavailable */ }
+    }
     renderNav();
     $('sidebar').classList.remove('open');
     clearBanner();
     renderView();
+  }
+
+  function viewFromLocation() {
+    const hash = String(location.hash || '').replace(/^#/, '').trim();
+    const item = NAV_ITEMS.find((n) => n.id === hash);
+    if (item && (!item.adminOnly || isAdmin())) return item.id;
+    return 'dashboard';
   }
 
   async function renderView() {
@@ -187,6 +199,75 @@
     return value ? '<span class="pill pub">Published</span>' : '<span class="pill">Draft</span>';
   }
 
+  function contentStatusPill(item) {
+    if (item && item.archived_at) return '<span class="pill archived">Archived</span>';
+    return publishedPill(Boolean(item && item.is_published));
+  }
+
+  function publicRouteFor(resource, item) {
+    const routes = {
+      programmes: '/#programme',
+      'service-units': '/#service-units',
+      announcements: '/#announcements',
+      'prayer-bulletins': '/#prayer-bulletin',
+      hymns: '/#hymns',
+    };
+    if (!routes[resource]) return '';
+    if (!item || !item.is_published || item.archived_at) return '';
+    return routes[resource];
+  }
+
+  function contentActions(item, resource) {
+    const id = attr(item.id);
+    let html = '<div class="actions"><button class="btn ghost small" type="button" data-edit="' + id + '">Edit</button>';
+    const viewUrl = publicRouteFor(resource, item);
+    if (viewUrl) html += '<a class="btn ghost small" href="' + attr(viewUrl) + '" target="_blank" rel="noopener">View</a>';
+    if (item.archived_at) {
+      html += '<button class="btn ghost small" type="button" data-archive="false" data-id="' + id + '">Restore</button>';
+    } else {
+      html += '<button class="btn ghost small" type="button" data-publish="' + (item.is_published ? 'false' : 'true') + '" data-id="' + id + '">' + (item.is_published ? 'Unpublish' : 'Publish') + '</button>';
+      html += '<button class="btn ghost small" type="button" data-archive="true" data-id="' + id + '">Archive</button>';
+    }
+    html += '<button class="btn danger small" type="button" data-delete="' + id + '">Delete</button></div>';
+    return html;
+  }
+
+  function bindContentActions(root, endpoint, resource, items, onEdit) {
+    bindDelete(root, endpoint);
+    qsa('[data-edit]', root).forEach((btn) => {
+      btn.onclick = () => {
+        const item = items.find((x) => x.id === btn.dataset.edit);
+        if (onEdit) onEdit(item); else { state.editing = item; renderView(); }
+      };
+    });
+    qsa('[data-publish]', root).forEach((btn) => {
+      btn.onclick = async function () {
+        const publish = btn.dataset.publish === 'true';
+        if (!publish && !confirm('Unpublish this item? It will no longer be visible on the public website.')) return;
+        try {
+          await api('/admin/content/' + encodeURIComponent(resource) + '/' + btn.dataset.id + '/publish', {
+            method: 'PATCH', body: { is_published: publish },
+          });
+          showBanner(publish ? 'Published.' : 'Unpublished.');
+          await renderView();
+        } catch (error) { showBanner(error.message, true); }
+      };
+    });
+    qsa('[data-archive]', root).forEach((btn) => {
+      btn.onclick = async function () {
+        const archive = btn.dataset.archive === 'true';
+        if (archive && !confirm('Archive this item? It will be unpublished and hidden from the public website.')) return;
+        try {
+          await api('/admin/content/' + encodeURIComponent(resource) + '/' + btn.dataset.id + '/archive', {
+            method: 'PATCH', body: { archived: archive },
+          });
+          showBanner(archive ? 'Archived.' : 'Restored to draft.');
+          await renderView();
+        } catch (error) { showBanner(error.message, true); }
+      };
+    });
+  }
+
   function splitLines(value) {
     return String(value || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
   }
@@ -197,6 +278,64 @@
       if (idx === -1) return [line.trim(), ''];
       return [line.slice(0, idx).trim(), line.slice(idx + 1).trim()];
     }).filter((pair) => pair[0] || pair[1]);
+  }
+
+  function importBoxHtml(prefix, hint) {
+    return '<div class="import-box full"><div><strong>Import from DOCX or TXT</strong>' +
+      '<p class="help">' + esc(hint) + '</p></div>' +
+      '<div class="import-row"><input id="' + prefix + '_file" type="file" accept=".docx,.txt" aria-label="Upload document for import">' +
+      '<button class="btn ghost small" type="button" id="' + prefix + '_import">Import document</button></div>' +
+      '<p class="import-status" id="' + prefix + '_status" role="status" aria-live="polite" hidden></p></div>';
+  }
+
+  function setImportStatus(el, message, isError) {
+    if (!el) return;
+    el.hidden = !message;
+    el.textContent = message || '';
+    el.classList.toggle('error', Boolean(isError));
+  }
+
+  function bindImport(prefix, kind, onImported) {
+    const input = $(prefix + '_file');
+    const button = $(prefix + '_import');
+    const status = $(prefix + '_status');
+    if (!input || !button) return;
+    button.onclick = async function () {
+      const file = input.files && input.files[0];
+      if (!file) {
+        setImportStatus(status, 'Choose a .docx or .txt document first.', true);
+        return;
+      }
+      button.disabled = true;
+      setImportStatus(status, 'Importing document…', false);
+      const form = new FormData();
+      form.append('file', file);
+      form.append('kind', kind);
+      try {
+        const result = await api('/admin/imports', { method: 'POST', body: form });
+        onImported(result);
+        const warnings = result.warnings || [];
+        const name = result.document ? result.document.original_name : file.name;
+        const message = warnings.length
+          ? 'Imported ' + name + ' as a draft. Review before saving. ' + warnings.join(' ')
+          : 'Imported ' + name + ' as a draft. Review all fields before saving.';
+        setImportStatus(status, message, warnings.length > 0);
+        showBanner('Document imported as a draft. Review before saving.');
+      } catch (error) {
+        setImportStatus(status, error.message || 'Document import failed.', true);
+        showBanner(error.message || 'Document import failed.', true);
+      } finally {
+        button.disabled = false;
+        input.value = '';
+      }
+    };
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes || 0);
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / (1024 * 1024)).toFixed(1) + ' MB';
   }
 
   function toLocalInput(iso) {
@@ -222,29 +361,27 @@
 
   // ---- dashboard ---------------------------------------------------------
   async function renderDashboard(root) {
-    const [site, newSubs, media] = await Promise.all([
-      api('/site'),
-      api('/admin/submissions?status=new').catch(() => ({ items: [] })),
-      api('/admin/media').catch(() => ({ items: [] })),
-    ]);
-    const counts = {
-      units: (site.service_units || []).length,
-      announcements: (site.announcements || []).length,
-      hymns: (site.hymns || []).length,
-      events: (site.events || []).length,
+    const d = await api('/admin/dashboard');
+    const contentCard = (label, counts, view) => {
+      const c = counts || { total: 0, published: 0, draft: 0, archived: 0 };
+      return '<button class="stat stat-button" type="button" data-go="' + view + '"><b>' + c.published + '</b><span>' + esc(label) + '<br><small>' + c.draft + ' draft · ' + c.archived + ' archived · ' + c.total + ' total</small></span></button>';
     };
     root.innerHTML =
       '<div class="cards">' +
-      '<div class="stat"><b>' + counts.units + '</b><span>Published service units</span></div>' +
-      '<div class="stat"><b>' + counts.announcements + '</b><span>Published announcement slides</span></div>' +
-      '<div class="stat"><b>' + counts.hymns + '</b><span>Published hymns</span></div>' +
-      '<div class="stat"><b>' + (newSubs.items || []).length + '</b><span>New submissions to review</span></div>' +
-      '<div class="stat"><b>' + (media.items || []).length + '</b><span>Media assets</span></div>' +
+      contentCard('Published programme items', d.programmes, 'programmes') +
+      contentCard('Published service units', d.service_units, 'units') +
+      contentCard('Published announcements', d.announcements, 'announcements') +
+      contentCard('Published prayer bulletins', d.prayer_bulletins, 'prayer') +
+      contentCard('Published hymns', d.hymns, 'hymns') +
+      contentCard('Published events', d.events, 'events') +
+      '<button class="stat stat-button" type="button" data-go="submissions"><b>' + Number(d.submissions_new || 0) + '</b><span>New submissions<br><small>' + Number(d.submissions_total || 0) + ' total</small></span></button>' +
+      '<button class="stat stat-button" type="button" data-go="media"><b>' + Number(d.media_assets || 0) + '</b><span>Media assets<br><small>' + Number(d.import_documents || 0) + ' imported documents</small></span></button>' +
       '</div>' +
-      '<div class="panel">' + panelHead('Welcome, ' + state.user.name, 'Manage the public website content from the sections in the sidebar. Public pages are separate from this administration interface.') +
+      '<div class="panel">' + panelHead('Welcome, ' + state.user.name, 'Manage website content, review submissions and uploads. Changes persist to the Supabase-backed API.') +
       '<div class="actions">' +
       '<button class="btn" type="button" data-go="prayer">Update prayer bulletin</button>' +
       '<button class="btn ghost" type="button" data-go="announcements">Manage announcements</button>' +
+      '<button class="btn ghost" type="button" data-go="units">Manage service units</button>' +
       '<button class="btn ghost" type="button" data-go="submissions">Review submissions</button>' +
       '<a class="btn ghost" href="/" target="_blank" rel="noopener">View public website ↗</a>' +
       '</div></div>';
@@ -294,19 +431,16 @@
     root.innerHTML = '<div class="panel">' + panelHead('Weekly programmes', 'Published items appear in the weekly programme timeline and power the public API.', '<button class="btn" type="button" id="newItem">New programme</button>') +
       '<div class="table-wrap"><table><thead><tr><th>Day</th><th>Time</th><th>Title</th><th>Note</th><th>Order</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
       (items.length ? items.map((p) =>
-        '<tr><td>' + esc(DAY_NAMES[p.day_of_week] || p.day_of_week) + '</td><td>' + esc(p.start_time) + (p.end_time ? ' – ' + esc(p.end_time) : '') + '</td><td>' + esc(p.title) + (p.highlight ? ' <span class="pill">Gold</span>' : '') + '</td><td>' + esc(p.note || '') + '</td><td>' + p.display_order + '</td><td>' + publishedPill(p.is_published) + '</td><td>' + listActions(p.id) + '</td></tr>'
+        '<tr><td>' + esc(DAY_NAMES[p.day_of_week] || p.day_of_week) + '</td><td>' + esc(p.start_time) + (p.end_time ? ' – ' + esc(p.end_time) : '') + '</td><td>' + esc(p.title) + (p.highlight ? ' <span class="pill">Gold</span>' : '') + '</td><td>' + esc(p.note || '') + '</td><td>' + p.display_order + '</td><td>' + contentStatusPill(p) + '</td><td>' + contentActions(p, 'programmes') + '</td></tr>'
       ).join('') : '<tr><td colspan="7" class="empty">No weekly programme items yet.</td></tr>') +
       '</tbody></table></div></div>';
-    bindDelete(root, '/admin/programmes');
+    bindContentActions(root, '/admin/programmes', 'programmes', items);
     if ($('newItem')) $('newItem').onclick = () => { state.editing = { blank: true }; renderView(); };
-    qsa('[data-edit]', root).forEach((btn) => {
-      btn.onclick = () => { state.editing = items.find((x) => x.id === btn.dataset.edit); renderView(); };
-    });
   }
 
   function renderProgrammeForm(root, item) {
     const isNew = !item.id;
-    const p = isNew ? { day_of_week: 0, start_time: '07:00', end_time: '', title: '', note: '', highlight: false, display_order: 0, is_published: true } : item;
+    const p = isNew ? { day_of_week: 0, start_time: '07:00', end_time: '', title: '', note: '', highlight: false, display_order: 0, is_published: false } : item;
     root.innerHTML = '<div class="panel">' + panelHead(isNew ? 'New programme' : 'Edit programme', 'Weekly gathering time shown in the timeline.') +
       '<form id="programmeForm" class="form-grid">' +
       '<label>Day<select id="pf_day">' + DAY_NAMES.map((d, i) => '<option value="' + i + '"' + (i === Number(p.day_of_week) ? ' selected' : '') + '>' + d + '</option>').join('') + '</select></label>' +
@@ -346,12 +480,11 @@
     root.innerHTML = '<div class="panel">' + panelHead('Service units', 'Cards, filters, detail drawer and join form on the public Service Units page.', '<button class="btn" type="button" id="newItem">New service unit</button>') +
       '<div class="table-wrap"><table><thead><tr><th>Name</th><th>Category</th><th>Slug</th><th>Order</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
       (items.length ? items.map((u) =>
-        '<tr><td><strong>' + esc(u.name) + '</strong><br><span class="help">' + esc(u.tagline || '') + '</span></td><td>' + esc((UNIT_CATEGORIES.find((c) => c[0] === u.category) || [u.category, u.category])[1]) + '</td><td><code>' + esc(u.slug) + '</code></td><td>' + u.display_order + '</td><td>' + publishedPill(u.is_published) + '</td><td>' + listActions(u.id) + '</td></tr>'
+        '<tr><td><strong>' + esc(u.name) + '</strong><br><span class="help">' + esc(u.tagline || '') + '</span></td><td>' + esc((UNIT_CATEGORIES.find((c) => c[0] === u.category) || [u.category, u.category])[1]) + '</td><td><code>' + esc(u.slug) + '</code></td><td>' + u.display_order + '</td><td>' + contentStatusPill(u) + '</td><td>' + contentActions(u, 'service-units') + '</td></tr>'
       ).join('') : '<tr><td colspan="6" class="empty">No service units yet.</td></tr>') +
       '</tbody></table></div></div>';
-    bindDelete(root, '/admin/service-units');
+    bindContentActions(root, '/admin/service-units', 'service-units', items);
     if ($('newItem')) $('newItem').onclick = () => { state.editing = { blank: true }; renderView(); };
-    qsa('[data-edit]', root).forEach((btn) => { btn.onclick = () => { state.editing = items.find((x) => x.id === btn.dataset.edit); renderView(); }; });
   }
 
   function renderUnitForm(root, item) {
@@ -359,7 +492,7 @@
     const u = isNew ? {
       name: '', slug: '', category: 'welcome', icon: '✦', tagline: '', description: '',
       responsibilities: [], leadership: [], members: [], meeting_info: '',
-      membership_requirements: [], how_to_join: [], contact_info: '', display_order: 0, is_published: true,
+      membership_requirements: [], how_to_join: [], contact_info: '', display_order: 0, is_published: false,
     } : item;
     const lines = (arr) => (arr || []).join('\n');
     const leadLines = (arr) => (arr || []).map((x) => x.role + ' | ' + x.name).join('\n');
@@ -417,31 +550,44 @@
     root.innerHTML = '<div class="panel">' + panelHead('Announcement bulletin', 'Slides appear in order on the public Announcement Bulletin page.', '<button class="btn" type="button" id="newItem">New slide</button>') +
       '<div class="table-wrap"><table><thead><tr><th>#</th><th>Label</th><th>Title</th><th>Type</th><th>BG</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
       (items.length ? items.map((a) =>
-        '<tr><td>' + a.display_order + '</td><td>' + esc(a.label) + '</td><td>' + esc(stripHtml(a.title)) + '</td><td>' + esc(a.slide_type) + '</td><td>' + a.bg_variant + '</td><td>' + publishedPill(a.is_published) + '</td><td>' + listActions(a.id) + '</td></tr>'
+        '<tr><td>' + a.display_order + '</td><td>' + esc(a.label) + '</td><td>' + esc(stripHtml(a.title)) + '</td><td>' + esc(a.slide_type) + '</td><td>' + a.bg_variant + '</td><td>' + contentStatusPill(a) + '</td><td>' + contentActions(a, 'announcements') + '</td></tr>'
       ).join('') : '<tr><td colspan="7" class="empty">No announcement slides yet.</td></tr>') +
       '</tbody></table></div></div>';
-    bindDelete(root, '/admin/announcements');
+    bindContentActions(root, '/admin/announcements', 'announcements', items);
     if ($('newItem')) $('newItem').onclick = () => { state.editing = { blank: true }; renderView(); };
-    qsa('[data-edit]', root).forEach((btn) => { btn.onclick = () => { state.editing = items.find((x) => x.id === btn.dataset.edit); renderView(); }; });
   }
 
   function renderAnnouncementForm(root, item) {
     const isNew = !item.id;
-    const a = isNew ? { label: '', title: '', body: '', slide_type: 'content', bg_variant: 2, items: [], subtitle: '', image_url: '', display_order: 0, is_published: true } : item;
+    const a = isNew ? { label: '', title: '', body: '', slide_type: 'content', bg_variant: 2, items: [], subtitle: '', image_url: '', display_order: 0, is_published: false } : item;
     const itemsText = (a.items || []).map((pair) => pair.join(' | ')).join('\n');
     root.innerHTML = '<div class="panel">' + panelHead(isNew ? 'New announcement slide' : 'Edit announcement slide', 'Titles and bodies support template emphasis such as <em>Living Faith</em>.') +
       '<form id="annForm" class="form-grid">' +
-      '<label>Label<input id="af_label" value="' + attr(a.label) + '" maxlength="160"></label>' +
+      importBoxHtml('af', 'Upload an announcement DOCX or TXT. Supported metadata: Title, Date, Category, Subtitle, Body and optional item lines such as “07:00 AM — First Service”. Imported content is always saved as a draft.') +
+      '<label>Label (category)<input id="af_label" value="' + attr(a.label) + '" maxlength="160"></label>' +
       '<label>Slide type<select id="af_type">' + ['title', 'content', 'close'].map((t) => '<option value="' + t + '"' + (a.slide_type === t ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
       '<label class="full">Title (HTML emphasis allowed)<input id="af_title" value="' + attr(a.title) + '" required maxlength="500"></label>' +
       '<label class="full">Body<textarea id="af_body" rows="3">' + esc(a.body || '') + '</textarea></label>' +
       '<label class="full">Items (Label | Description per line)<textarea id="af_items" rows="3">' + esc(itemsText) + '</textarea></label>' +
       '<label>Background variant<select id="af_bg">' + [1, 2, 3, 4, 5].map((n) => '<option value="' + n + '"' + (Number(a.bg_variant) === n ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label>' +
-      '<label>Subtitle<input id="af_sub" value="' + attr(a.subtitle || '') + '" maxlength="500"></label>' +
+      '<label>Subtitle / date<input id="af_sub" value="' + attr(a.subtitle || '') + '" maxlength="500"></label>' +
       '<label class="full">Image URL (optional)<input id="af_image" value="' + attr(a.image_url || '') + '" placeholder="Use /media/... from the media library or an https:// URL"></label>' +
       '<label>Display order<input id="af_order" type="number" min="0" value="' + Number(a.display_order || 0) + '"></label>' +
       '<label class="check"><input id="af_pub" type="checkbox"' + (a.is_published ? ' checked' : '') + '> Published</label>' +
       '<div class="form-actions full"><button class="btn ghost" type="button" id="cancelForm">Cancel</button><button class="btn" type="submit">' + (isNew ? 'Create slide' : 'Save changes') + '</button></div></form></div>';
+    bindImport('af', 'announcement', function (result) {
+      const d = result.draft || {};
+      $('af_label').value = d.label || '';
+      $('af_title').value = d.title || '';
+      $('af_body').value = d.body || '';
+      $('af_type').value = d.slide_type || 'content';
+      $('af_bg').value = String(d.bg_variant || 2);
+      $('af_items').value = (d.items || []).map((pair) => pair.join(' | ')).join('\n');
+      $('af_sub').value = d.subtitle || '';
+      $('af_image').value = d.image_url || '';
+      $('af_order').value = Number(d.display_order || 0);
+      $('af_pub').checked = false;
+    });
     $('cancelForm').onclick = () => { state.editing = null; renderView(); };
     $('annForm').onsubmit = async function (e) {
       e.preventDefault();
@@ -470,23 +616,19 @@
       '<div class="table-wrap"><table><thead><tr><th>Week</th><th>Title</th><th>Days</th><th>Prayers</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
       (items.length ? items.map((b) => {
         const points = (b.days || []).reduce((sum, d) => sum + (d.points || []).length, 0);
-        return '<tr><td>' + esc(b.week_start) + ' – ' + esc(b.week_end) + '</td><td>' + esc(b.title) + '</td><td>' + (b.days || []).length + '</td><td>' + points + '</td><td>' + publishedPill(b.is_published) + '</td><td>' + listActions(b.id) + '</td></tr>';
+        return '<tr><td>' + esc(b.week_start) + ' – ' + esc(b.week_end) + '</td><td>' + esc(b.title) + '</td><td>' + (b.days || []).length + '</td><td>' + points + '</td><td>' + contentStatusPill(b) + '</td><td>' + contentActions(b, 'prayer-bulletins') + '</td></tr>';
       }).join('') : '<tr><td colspan="6" class="empty">No prayer bulletins yet.</td></tr>') +
       '</tbody></table></div></div>';
-    bindDelete(root, '/admin/prayer-bulletins');
+    bindContentActions(root, '/admin/prayer-bulletins', 'prayer-bulletins', items, (item) => {
+      state.editing = item;
+      state.prayerDraft = JSON.parse(JSON.stringify(item));
+      renderView();
+    });
     if ($('newItem')) $('newItem').onclick = () => {
       state.editing = { blank: true };
-      state.prayerDraft = { title: '', week_start: '', week_end: '', guidelines: '', is_published: true, days: [] };
+      state.prayerDraft = { title: '', week_start: '', week_end: '', guidelines: '', is_published: false, days: [] };
       renderView();
     };
-    qsa('[data-edit]', root).forEach((btn) => {
-      btn.onclick = () => {
-        const item = items.find((x) => x.id === btn.dataset.edit);
-        state.editing = item;
-        state.prayerDraft = JSON.parse(JSON.stringify(item));
-        renderView();
-      };
-    });
   }
 
   function renderPrayerDaysEditor(container) {
@@ -515,6 +657,7 @@
     const draft = state.prayerDraft;
     root.innerHTML = '<div class="panel">' + panelHead(isNew ? 'New prayer bulletin' : 'Edit prayer bulletin', 'Use dates in YYYY-MM-DD format. Day dates must fall within the bulletin week.') +
       '<form id="prayerForm" class="form-grid">' +
+      importBoxHtml('pbf', 'Upload a prayer bulletin DOCX or TXT with a title, date range, daily sections (Monday–Saturday), themes, numbered prayer points and Scripture references/passages. Imported content is always a draft.') +
       '<label>Title<input id="pbf_title" value="' + attr(draft.title || '') + '" required maxlength="200"></label>' +
       '<div class="field">Published status<label class="check"><input id="pbf_pub" type="checkbox"' + (draft.is_published ? ' checked' : '') + '> Published</label></div>' +
       '<label>Week start<input id="pbf_start" type="date" value="' + attr(draft.week_start || '') + '" required></label>' +
@@ -572,6 +715,32 @@
       draft.days.push({ day_name: '', day_date: '', theme: '', display_order: draft.days.length, points: [{ prayer_text: '', scripture_ref: '', scripture_text: '', display_order: 0 }] });
       renderPrayerDaysEditor(daysEl);
     };
+    bindImport('pbf', 'prayer_bulletin', function (result) {
+      const d = result.draft || {};
+      draft.title = d.title || '';
+      draft.week_start = d.week_start || '';
+      draft.week_end = d.week_end || '';
+      draft.guidelines = d.guidelines || '';
+      draft.is_published = false;
+      draft.days = (d.days || []).map((day, di) => ({
+        day_name: day.day_name || '',
+        day_date: day.day_date || '',
+        theme: day.theme || '',
+        display_order: di,
+        points: (day.points || []).map((point, pi) => ({
+          prayer_text: point.prayer_text || '',
+          scripture_ref: point.scripture_ref || '',
+          scripture_text: point.scripture_text || '',
+          display_order: pi,
+        })),
+      }));
+      $('pbf_title').value = draft.title;
+      $('pbf_start').value = draft.week_start;
+      $('pbf_end').value = draft.week_end;
+      $('pbf_guidelines').value = draft.guidelines;
+      $('pbf_pub').checked = false;
+      renderPrayerDaysEditor(daysEl);
+    });
     $('cancelForm').onclick = () => { state.editing = null; state.prayerDraft = null; renderView(); };
     $('prayerForm').onsubmit = async function (e) {
       e.preventDefault();
@@ -598,19 +767,19 @@
     root.innerHTML = '<div class="panel">' + panelHead('Congregational hymns', 'The public hymns page displays hymn title, verses and refrain in order.', '<button class="btn" type="button" id="newItem">New hymn</button>') +
       '<div class="table-wrap"><table><thead><tr><th>No.</th><th>Title</th><th>Author</th><th>Verses</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
       (items.length ? items.map((h) =>
-        '<tr><td>' + h.number + '</td><td>' + esc(h.title) + (h.group_label ? '<br><span class="help">' + esc(h.group_label) + '</span>' : '') + '</td><td>' + esc(h.author) + '</td><td>' + (h.verses || []).length + '</td><td>' + publishedPill(h.is_published) + '</td><td>' + listActions(h.id) + '</td></tr>'
+        '<tr><td>' + h.number + '</td><td>' + esc(h.title) + (h.group_label ? '<br><span class="help">' + esc(h.group_label) + '</span>' : '') + '</td><td>' + esc(h.author) + '</td><td>' + (h.verses || []).length + '</td><td>' + contentStatusPill(h) + '</td><td>' + contentActions(h, 'hymns') + '</td></tr>'
       ).join('') : '<tr><td colspan="6" class="empty">No hymns yet.</td></tr>') +
       '</tbody></table></div></div>';
-    bindDelete(root, '/admin/hymns');
+    bindContentActions(root, '/admin/hymns', 'hymns', items);
     if ($('newItem')) $('newItem').onclick = () => { state.editing = { blank: true }; renderView(); };
-    qsa('[data-edit]', root).forEach((btn) => { btn.onclick = () => { state.editing = items.find((x) => x.id === btn.dataset.edit); renderView(); }; });
   }
 
   function renderHymnForm(root, item) {
     const isNew = !item.id;
-    const h = isNew ? { number: 1, title: '', author: '', group_label: '', verses: [], refrain: '', display_order: 0, is_published: true } : item;
+    const h = isNew ? { number: 1, title: '', author: '', group_label: '', verses: [], refrain: '', display_order: 0, is_published: false } : item;
     root.innerHTML = '<div class="panel">' + panelHead(isNew ? 'New hymn' : 'Edit hymn', 'Separate verses with a blank line. Line breaks inside a verse are preserved.') +
       '<form id="hymnForm" class="form-grid">' +
+      importBoxHtml('hf', 'Upload a hymn DOCX or TXT with title, hymn number (where available), author/composer, group, verses (Verse 1, Verse 2…) and Refrain/Chorus. Imported content is always a draft.') +
       '<label>Hymn number<input id="hf_number" type="number" min="1" max="9999" value="' + Number(h.number || 1) + '" required></label>' +
       '<label>Display order<input id="hf_order" type="number" min="0" value="' + Number(h.display_order || 0) + '"></label>' +
       '<label class="full">Title<input id="hf_title" value="' + attr(h.title) + '" required maxlength="300"></label>' +
@@ -620,6 +789,17 @@
       '<label class="full">Refrain<textarea id="hf_refrain" rows="4">' + esc(h.refrain || '') + '</textarea></label>' +
       '<label class="check"><input id="hf_pub" type="checkbox"' + (h.is_published ? ' checked' : '') + '> Published</label>' +
       '<div class="form-actions full"><button class="btn ghost" type="button" id="cancelForm">Cancel</button><button class="btn" type="submit">' + (isNew ? 'Create hymn' : 'Save changes') + '</button></div></form></div>';
+    bindImport('hf', 'hymn', function (result) {
+      const d = result.draft || {};
+      $('hf_number').value = d.number > 0 ? String(d.number) : '';
+      $('hf_order').value = Number(d.display_order || 0);
+      $('hf_title').value = d.title || '';
+      $('hf_author').value = d.author || '';
+      $('hf_group').value = d.group_label || '';
+      $('hf_verses').value = (d.verses || []).join('\n\n');
+      $('hf_refrain').value = d.refrain || '';
+      $('hf_pub').checked = false;
+    });
     $('cancelForm').onclick = () => { state.editing = null; renderView(); };
     $('hymnForm').onsubmit = async function (e) {
       e.preventDefault();
@@ -647,17 +827,16 @@
     root.innerHTML = '<div class="panel">' + panelHead('Church events', 'Manage upcoming events and special programmes. Published events are available from the public API.', '<button class="btn" type="button" id="newItem">New event</button>') +
       '<div class="table-wrap"><table><thead><tr><th>Title</th><th>Starts</th><th>Location</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
       (items.length ? items.map((ev) =>
-        '<tr><td>' + esc(ev.title) + '</td><td>' + esc(new Date(ev.starts_at).toLocaleString()) + '</td><td>' + esc(ev.location || '') + '</td><td>' + publishedPill(ev.is_published) + '</td><td>' + listActions(ev.id) + '</td></tr>'
+        '<tr><td>' + esc(ev.title) + '</td><td>' + esc(new Date(ev.starts_at).toLocaleString()) + '</td><td>' + esc(ev.location || '') + '</td><td>' + contentStatusPill(ev) + '</td><td>' + contentActions(ev, 'events') + '</td></tr>'
       ).join('') : '<tr><td colspan="5" class="empty">No events yet.</td></tr>') +
       '</tbody></table></div></div>';
-    bindDelete(root, '/admin/events');
+    bindContentActions(root, '/admin/events', 'events', items);
     if ($('newItem')) $('newItem').onclick = () => { state.editing = { blank: true }; renderView(); };
-    qsa('[data-edit]', root).forEach((btn) => { btn.onclick = () => { state.editing = items.find((x) => x.id === btn.dataset.edit); renderView(); }; });
   }
 
   function renderEventForm(root, item) {
     const isNew = !item.id;
-    const ev = isNew ? { title: '', description: '', starts_at: '', ends_at: '', location: '', image_url: '', is_published: true } : item;
+    const ev = isNew ? { title: '', description: '', starts_at: '', ends_at: '', location: '', image_url: '', is_published: false } : item;
     root.innerHTML = '<div class="panel">' + panelHead(isNew ? 'New event' : 'Edit event', 'Times are entered in your browser local time and stored as UTC.') +
       '<form id="eventForm" class="form-grid">' +
       '<label class="full">Title<input id="ef_title" value="' + attr(ev.title) + '" required maxlength="200"></label>' +
@@ -728,8 +907,18 @@
 
   // ---- media -------------------------------------------------------------
   async function renderMedia(root) {
-    const response = await api('/admin/media');
+    const [response, documentsResponse] = await Promise.all([
+      api('/admin/media'),
+      api('/admin/import-documents').catch(() => ({ items: [] })),
+    ]);
     const items = response.items || [];
+    const documents = documentsResponse.items || [];
+    const documentsHtml = '<div class="panel">' + panelHead('Uploaded documents', 'DOCX/TXT documents uploaded through Prayer Bulletin, Hymn and Announcement imports.') +
+      (documents.length ? '<div class="document-list">' + documents.map((doc) =>
+        '<div class="document-row"><div><strong>' + esc(doc.original_name) + '</strong><br><small>' + esc(doc.kind.replace(/_/g, ' ')) + ' · ' + formatBytes(doc.size_bytes) + ' · ' + esc(new Date(doc.created_at).toLocaleString()) + '</small></div>' +
+        '<div class="actions"><a class="btn ghost small" href="/api/v1/admin/import-documents/' + attr(doc.id) + '/download" target="_blank" rel="noopener">Download</a>' +
+        (isAdmin() ? '<button class="btn danger small" type="button" data-delete-document="' + attr(doc.id) + '">Delete</button>' : '') + '</div></div>'
+      ).join('') + '</div>' : '<p class="empty">No documents uploaded yet.</p>') + '</div>';
     root.innerHTML = '<div class="panel">' + panelHead('Media library', 'Upload official church photographs and images. JPEG, PNG and WebP only; files are stored under a random safe name.') +
       '<form id="mediaForm" class="form-grid"><label>Image file<input id="mf_file" type="file" accept="image/jpeg,image/png,image/webp" required></label>' +
       '<label>Alt text<input id="mf_alt" maxlength="300" placeholder="Describe the image"></label>' +
@@ -741,7 +930,7 @@
         '<div class="actions"><button class="btn ghost small" type="button" data-alt-save="' + attr(m.id) + '">Save alt</button><button class="btn ghost small" type="button" data-copy="' + attr(m.url_path) + '">Copy URL</button><a class="btn ghost small" href="' + attr(m.url_path) + '" target="_blank" rel="noopener">Open</a>' +
         (isAdmin() ? '<button class="btn danger small" type="button" data-delete="' + attr(m.id) + '">Delete</button>' : '') +
         '</div></div></div>'
-      ).join('') + '</div>' : '<p class="empty">No images uploaded yet.</p>') + '</div>';
+      ).join('') + '</div>' : '<p class="empty">No images uploaded yet.</p>') + '</div>' + documentsHtml;
     $('mediaForm').onsubmit = async function (e) {
       e.preventDefault();
       const file = $('mf_file').files[0];
@@ -773,6 +962,16 @@
       };
     });
     if (isAdmin()) bindDelete(root, '/admin/media');
+    qsa('[data-delete-document]', root).forEach((btn) => {
+      btn.onclick = async function () {
+        if (!confirm('Delete this uploaded document permanently?')) return;
+        try {
+          await api('/admin/import-documents/' + btn.dataset.deleteDocument, { method: 'DELETE' });
+          showBanner('Document deleted.');
+          await renderView();
+        } catch (error) { showBanner(error.message, true); }
+      };
+    });
   }
 
   // ---- admin users -------------------------------------------------------
@@ -848,7 +1047,7 @@
           state.user = result.user;
           loginForm.reset();
           showShell();
-          switchView('dashboard');
+          switchView(viewFromLocation(), { fromLocation: true, force: true });
         } catch (error) {
           status.textContent = error.message || 'Sign-in failed.';
           status.hidden = false;
@@ -863,12 +1062,18 @@
     }
     if ($('menuToggle')) $('menuToggle').onclick = function () { $('sidebar').classList.toggle('open'); };
     if ($('refreshButton')) $('refreshButton').onclick = function () { clearBanner(); renderView(); };
+    window.addEventListener('popstate', function () {
+      if (state.user) switchView(viewFromLocation(), { fromLocation: true, force: true });
+    });
+    window.addEventListener('hashchange', function () {
+      if (state.user) switchView(viewFromLocation(), { fromLocation: true, force: true });
+    });
 
     try {
       const me = await api('/admin/me');
       state.user = me.user;
       showShell();
-      switchView('dashboard');
+      switchView(viewFromLocation(), { fromLocation: true, force: true });
     } catch (_) {
       showLogin();
     }

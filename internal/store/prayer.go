@@ -10,19 +10,24 @@ import (
 
 const bulletinColumns = `id::text, title, to_char(week_start, 'YYYY-MM-DD'),
 	to_char(week_end, 'YYYY-MM-DD'), guidelines, is_published, published_at,
-	created_at, updated_at`
+	archived_at, created_at, updated_at`
 
 func scanBulletin(scanner interface{ Scan(...any) error }) (models.PrayerBulletin, error) {
 	var b models.PrayerBulletin
 	var publishedAt sql.NullTime
+	var archivedAt sql.NullTime
 	err := scanner.Scan(&b.ID, &b.Title, &b.WeekStart, &b.WeekEnd, &b.Guidelines,
-		&b.IsPublished, &publishedAt, &b.CreatedAt, &b.UpdatedAt)
+		&b.IsPublished, &publishedAt, &archivedAt, &b.CreatedAt, &b.UpdatedAt)
 	if err != nil {
 		return b, err
 	}
 	if publishedAt.Valid {
 		t := publishedAt.Time
 		b.PublishedAt = &t
+	}
+	if archivedAt.Valid {
+		t := archivedAt.Time
+		b.ArchivedAt = &t
 	}
 	b.Days = []models.PrayerDay{}
 	return b, nil
@@ -32,7 +37,7 @@ func (s *Postgres) ListPrayerBulletins(ctx context.Context, publishedOnly bool) 
 	rows, err := s.db.QueryContext(ctx, `
 		select `+bulletinColumns+`
 		  from public.prayer_bulletins
-		 where (not $1 or is_published)
+		 where (not $1 or (is_published and archived_at is null))
 		 order by week_start desc, created_at desc`, publishedOnly)
 	if err != nil {
 		return nil, err
@@ -69,7 +74,7 @@ func (s *Postgres) GetCurrentPrayerBulletin(ctx context.Context) (*models.Prayer
 	b, err := scanBulletin(s.db.QueryRowContext(ctx, `
 		select `+bulletinColumns+`
 		  from public.prayer_bulletins
-		 where is_published
+		 where is_published and archived_at is null
 		 order by week_start desc, created_at desc
 		 limit 1`))
 	if err != nil {
@@ -180,7 +185,8 @@ func (s *Postgres) UpdatePrayerBulletin(ctx context.Context, b *models.PrayerBul
 	res, err := tx.ExecContext(ctx, `
 		update public.prayer_bulletins set
 			title = $2, week_start = $3::date, week_end = $4::date,
-			guidelines = $5, is_published = $6, published_at = $7
+			guidelines = $5, is_published = $6, published_at = $7,
+			archived_at = case when $6 then null else archived_at end
 		where id = $1::uuid`,
 		b.ID, b.Title, b.WeekStart, b.WeekEnd, b.Guidelines, b.IsPublished, nullableTime(b.PublishedAt),
 	)
